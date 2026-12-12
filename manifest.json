@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "AbedonFill",
+  "version": "0.1.0",
+  "description": "A privacy-first, local-first Chrome extension for job application autofill.",
+  "action": {
+    "default_popup": "src/popup/index.html"
+  },
+  "options_page": "src/options/index.html",
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "js": ["src/content/content-script.ts"],
+      "matches": ["<all_urls>"],
+      "run_at": "document_start"
+    }
+  ],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "sidePanel"
+  ],
+  "host_permissions": []
+}

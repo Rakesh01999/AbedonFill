@@ -1,0 +1,272 @@
+# =============================================================================
+# AbedonFill — .gitignore
+# =============================================================================
+# Scope rule: only LOCAL-ONLY artifacts are excluded.
+# Source code, documentation, LICENSE, README, NOTICE/THIRD-PARTY-NOTICES and
+# other legitimate project files are NEVER ignored.
+# =============================================================================
+
+
+# Local AI coding assistant instructions
+AGENTS.md
+PUKU.md
+CLAUDE.md
+
+# Puku CLI local state: settings, sessions, plans, tasks, caches, logs.
+.puku-cli/
+.puku/
+
+# Cline
+.clinerules/
+.cline/
+
+# Kilo Code
+.kilocode/
+.kilo/
+.kilocoderules
+.kilocoderules-*
+
+# OpenCode
+.opencode/
+opencode.json
+opencode.jsonc
+
+# Common AI-assistant / editor local instruction & state directories.
+.claude/
+.aider*
+.cursor/
+.codeium/
+.windsurf/
+.continue/
+
+
+# -----------------------------------------------------------------------------
+# Dependencies
+# -----------------------------------------------------------------------------
+node_modules/
+.pnp
+.pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+
+# Package manager lockfile alternatives (keep the one your project uses tracked)
+# NOTE: commit the lockfile of your chosen package manager for reproducible builds.
+.pnpm-store/
+.pnpm-debug.log*
+
+# Python (used by some reference tooling / scripts)
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.python-version
+
+
+# -----------------------------------------------------------------------------
+# Build output
+# -----------------------------------------------------------------------------
+# Vite
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# TypeScript / compilers
+*.tsbuildinfo
+*.js.map
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+
+# Webpack / Rollup / Parcel / esbuild
+.cache/
+.parcel-cache/
+.esbuild/
+webpack-stats*.json
+
+# Bundled extension output (Chrome MV3)
+build/
+out/
+extension/
+*.crx
+*.pem
+
+
+# -----------------------------------------------------------------------------
+# Test / coverage / QA artifacts
+# -----------------------------------------------------------------------------
+coverage/
+*.lcov
+.nyc_output/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+/playwright/.cache/
+test-videos/
+screenshots/
+/tests/screenshots/
+
+
+# -----------------------------------------------------------------------------
+# Environment, secrets and local configuration
+# -----------------------------------------------------------------------------
+# Real secrets must NEVER be committed.
+.env
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+
+# Local, machine-specific overrides
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Secrets and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+secrets.*
+*.secret
+credentials.json
+service-account*.json
+
+# Puku CLI local settings may contain local permission grants
+.puku-cli/settings.local.json
+
+
+# -----------------------------------------------------------------------------
+# Logs
+# -----------------------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+poku-debug.log*
+
+
+# -----------------------------------------------------------------------------
+# Caches
+# -----------------------------------------------------------------------------
+.cache/
+.temp/
+.tmp/
+tmp/
+.temp-cache/
+.eslintcache
+.stylelintcache
+.prettiercache
+.parcel-cache/
+.node_repl_history
+.rush/
+.scannerwork/
+.uv-cache/
+
+# Turbo / Nx / Lerna monorepo caches
+.turbo/
+.nx/
+.lerna-debug.log
+
+
+# -----------------------------------------------------------------------------
+# Local databases and runtime state
+# -----------------------------------------------------------------------------
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.mdb
+*.ldb
+*.log.lck
+*.pid
+*.seed
+*.pid.lock
+
+
+# -----------------------------------------------------------------------------
+# Editor and IDE
+# -----------------------------------------------------------------------------
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/*.code-snippets
+.idea/
+*.swp
+*.swo
+*.swn
+*~
+*.sublime-project
+*.sublime-workspace
+*.sublime-package
+.history/
+*.code-workspace
+.project
+.settings/
+.turbo/
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/usage.statistics.xml
+.idea/**/dictionaries
+.idea/**/shelf
+
+
+# -----------------------------------------------------------------------------
+# OS-generated files
+# -----------------------------------------------------------------------------
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+.DocumentRevisions-V100
+Icon?
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*.stackdump
+
+# Linux
+.directory
+.Trash-*
+*~
+.nfs*
+
+
+# -----------------------------------------------------------------------------
+# Editors / misc
+# -----------------------------------------------------------------------------
+*.swp
+*.bak
+*.orig
+*.rej
+*.tmp
+*.temp

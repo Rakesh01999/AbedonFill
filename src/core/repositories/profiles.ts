@@ -75,6 +75,18 @@ export class ProfilesRepository {
     this.lockState = 'unlocked';
   }
 
+  /** Get the vault salt stored in metadata. */
+  async getVaultSalt(): Promise<Uint8Array> {
+    const db = getVaultDatabase();
+    const metadata = await db.vault.get('metadata');
+    if (!metadata || !metadata.salt) throw new Error('Vault salt not available');
+    if (metadata.salt instanceof ArrayBuffer) {
+      return new Uint8Array(metadata.salt);
+    }
+    // Base64-encoded salt string
+    return Uint8Array.from(atob(metadata.salt), (c) => c.charCodeAt(0));
+  }
+
   /** Check if the vault key is available (unlocked state). */
   isUnlocked(): boolean {
     return this.lockState === 'unlocked' && this.vaultKey !== null;

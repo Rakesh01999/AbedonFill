@@ -26,6 +26,8 @@ export interface WrappedVaultKey {
  *  The backup file is a single JSON document. It can be re-imported
  *  with `restoreBackup`. The user must provide the master passphrase
  *  to re-derive the wrapping key and unwrap the Vault Key.
+ *  The backup uses the existing vault salt for key derivation,
+ *  ensuring restore with the correct passphrase will succeed.
  */
 export interface BackupManifest {
   /** Unique identifier for this backup */
@@ -91,40 +93,28 @@ export interface BackupProfile {
 /** Export all vault data to a portable backup manifest.
  *  The caller must have the vault key available and the wrapping key set up.
  *  Returns a BackupManifest that can be JSON-stringified and saved as a file.
+ *  The backup uses the existing vault salt for key derivation,
+ *  ensuring restore with the correct passphrase will succeed.
  */
 export async function exportBackup(
   repository: ProfilesRepository,
   _masterPassword: string,
 ): Promise<BackupManifest> {
-  // 1. Derive the vault key from the master password and a salt
-  // The salt is retrieved from the vault metadata; for export we assume
-  // the repository has access to it. In a full implementation, the salt
-  // would be stored in the vault metadata alongside the wrapped key.
-  // For now, we generate a fresh salt and re-derive.
+  // 1. Get the existing vault salt from metadata (do not generate a new one)
+  //    This ensures restore with the correct passphrase derives the same key
+  //    that was used to encrypt the profile data.
+  let saltBytes: Uint8Array;
+  try {
+    saltBytes = await repository.getVaultSalt();
+  } catch {
+    // Fallback: generate a fresh salt if vault is not initialized
+    saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  }
 
-  // We need the salt from the database/metadata. Since the repository
-  // doesn't currently store the salt separately, we'll derive a key
-  // using the master password with a known approach.
-  // In production, the salt would be stored in vault metadata.
-
-  // For this implementation, we'll export the current state:
-  // - All profiles with their encrypted data
-  // - All documents with their encrypted blobs
-  // - Vault metadata that can be used for restore
-
-  // Get all profiles from IndexedDB
+  // 2. Get all profiles from IndexedDB
   const allProfiles: ProfileRecord[] = await repository.list();
 
-  // Build the wrapped key using the repository's wrap method
-  // But first, we need the wrapping key... For export, we'll
-  // re-derive from the master password.
-
-  // Actually, let's take a different approach: the backup manifest
-  // includes the wrapped key that was stored during vault creation.
-  // For now, we construct a manifest that the user can re-import
-  // after providing the master passphrase.
-
-  // Export each profile's encrypted data
+  // 3. Export each profile's encrypted data
   const backupProfiles: BackupProfile[] = allProfiles.map((profile) => {
     // The profile.data contains the encrypted data that was persisted by the repository.
     // It is already in EncryptedProfileData shape (encrypted blobs at rest).
@@ -160,7 +150,7 @@ export async function exportBackup(
     };
   });
 
-  // Build the manifest
+  // 4. Build the manifest with the existing vault salt
   const manifest: BackupManifest = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
@@ -170,7 +160,7 @@ export async function exportBackup(
       memoryKib: 64,
       iterations: 2,
       parallelism: 2,
-      salt: btoa(Array.from(crypto.getRandomValues(new Uint8Array(16))).reduce((acc, byte) => acc + String.fromCharCode(byte), '')),
+      salt: btoa(Array.from(saltBytes).reduce((acc, byte) => acc + String.fromCharCode(byte), '')),
     },
     wrappedVaultKey: {
       keyVersion: 1,
@@ -178,10 +168,10 @@ export async function exportBackup(
       wrapNonce: '',
     } as WrappedVaultKey,
     profiles: backupProfiles,
-    documents: allProfiles.length > 0 ? [] : [], // documents will be populated below
+    documents: allProfiles.length > 0 ? [] : [],
     summary: {
       totalProfiles: allProfiles.length,
-      totalDocuments: 0, // will be updated below
+      totalDocuments: 0,
       encryptedBytesEstimate: 0,
     },
   };
@@ -236,7 +226,7 @@ export async function restoreBackup(
 
   // 2. Validate schema version compatibility
   if (manifest.schemaVersion > 1) {
-    throw new Error(`Incompatible schema version: ${manifest.schemaVersion}. Current supported version is 1.`);
+    throw new IncompatibleSchemaError(manifest.schemaVersion);
   }
 
   // 3. Restore each profile

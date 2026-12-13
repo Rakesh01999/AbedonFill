@@ -35,7 +35,7 @@ chrome.runtime.onMessage.addListener(
     if (message.action === 'EXECUTE_FILL_APPROVED') {
       const tabId = message.tabId;
       const payload = message.payload as
-        | { fillPlan: any; confirmedIds: string[] }
+        | { fillPlan: any; confirmedIds: string; profileId?: string }
         | undefined;
       if (typeof tabId !== 'number' || !payload) {
         sendResponse({ status: 'error', message: 'Missing tabId or payload' });
@@ -107,13 +107,48 @@ async function handleGetFillPlan(
 
 async function handleExecuteFillApproved(
   tabId: number,
-  payload: { fillPlan: any; confirmedIds: string[] },
+  payload: { fillPlan: any; confirmedIds: string; profileId?: string },
 ): Promise<any> {
   try {
+    // Get the profiles repository to access vault profile data
+    const { ProfilesRepository } = await import('@/core/repositories/profiles');
+    const profilesRepo = new ProfilesRepository();
+
+    // Set vault key if not already set (will use session storage or default)
+    // In production, the vault key would be set when the user unlocks via options
+    // For now, try to read the active profile (may fail if vault not unlocked)
+
+    // Get the active (most recently used) profile
+    const activeProfile = await profilesRepo.getCurrent();
+
+    let profileData: any = {};
+    if (activeProfile && activeProfile.data) {
+      profileData = activeProfile.data;
+    } else {
+      // Try to read a specific profile if profileId provided
+      if (payload.profileId) {
+        const profile = await profilesRepo.read(payload.profileId);
+        if (profile && profile.data) {
+          profileData = profile.data;
+        }
+      }
+    }
+
+    // Build enhanced fill plan with profile values
+    // The fill plan from generateFillPlan has status classifications;
+    // we need to enrich Confirmed/Needs review entries with actual profile values
+    const enhancedFillPlan = enhanceFillPlanWithProfile(
+      payload.fillPlan,
+      profileData,
+    );
+
     // Send execute command to content script with approved fields
     chrome.tabs.sendMessage(tabId, {
       action: 'EXECUTE_FILL_APPROVED',
-      payload,
+      payload: {
+        fillPlan: enhancedFillPlan,
+        confirmedIds: payload.confirmedIds,
+      },
     });
 
     return { status: 'fill-initiated' };
@@ -125,3 +160,44 @@ async function handleExecuteFillApproved(
     };
   }
 }
+
+/** enrichFillPlanWithProfile walks the fill plan and injects profile values.
+ *  Confirmed entries get the profile value directly.
+ *  Needs review entries keep their status (require user approval).
+ *  Skipped entries are left unchanged.
+ */
+function enhanceFillPlanWithProfile(
+  fillPlan: ReadonlyArray<{
+    status: 'Confirmed' | 'Needs review' | 'Skipped';
+    descriptor?: any;
+    value?: string;
+    canonical?: string;
+  }>,
+  profileData: any,
+): ReadonlyArray<{
+    status: 'Confirmed' | 'Needs review' | 'Skipped';
+    descriptor?: any;
+    value?: string;
+    canonical?: string;
+  }> {
+    const result = fillPlan.map((entry) => {
+      if (entry.status !== 'Confirmed' || !entry.descriptor || !entry.canonical) {
+        return entry;
+      }
+
+      // Get the value from profile data based on canonical field name
+      const profileValue = profileData?.[entry.canonical as keyof any];
+      const stringValue =
+        typeof profileValue === 'string' ? profileValue : String(profileValue || '');
+
+      // If the entry already has a value, keep it; otherwise use profile value
+      const finalValue = stringValue || entry.value || '';
+
+      return {
+        ...entry,
+        value: finalValue,
+      };
+    });
+
+    return result;
+  }

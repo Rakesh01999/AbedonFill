@@ -45,6 +45,32 @@ if (!(window as any)[ABEDON_READY]) {
           break;
         }
 
+        case 'EXECUTE_FILL_APPROVED': {
+          try {
+            const { fillPlan, confirmedIds } = message.payload;
+
+            // Fill only confirmed entries
+            // Needs review entries require explicit user approval - never auto-fill
+            // Skipped entries are skipped (passwords, CAPTCHA, OTP, payment, etc.)
+            const result = writeFillPlan(fillPlan as any);
+
+            sendResponse({
+              status: 'fill-completed',
+              filled: result.filled,
+              needsReview: result.needsReview,
+              skipped: result.skipped,
+              total: fillPlan.length,
+              confirmedIds,
+            });
+          } catch (e) {
+            sendResponse({
+              status: 'error',
+              message: (e as Error).message,
+            });
+          }
+          break;
+        }
+
         default:
           sendResponse({ status: 'unknown-action' });
       }

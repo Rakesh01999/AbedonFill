@@ -255,6 +255,32 @@ describe('Generic Form Detection (AFE-01)', () => {
     expect(input?.label).toBe('');
   });
 
+  it('ignores invalid sibling text like status indicators', () => {
+    document.body.innerHTML = `
+      <!DOCTYPE html><html><body>
+        <span class="status">Applied</span>
+        <input type="text" name="applicant_name" />
+      </body></html>
+    `;
+    const fields = inspectPage();
+    const input = fields.find(f => f.name === 'applicant_name');
+    expect(input).toBeDefined();
+    expect(input?.label).not.toBe('Applied');
+  });
+
+  it('preserves valid labels without colons', () => {
+    document.body.innerHTML = `
+      <!DOCTYPE html><html><body>
+        <label for="name">Applicant Name</label>
+        <input type="text" id="name" name="applicant_name" />
+      </body></html>
+    `;
+    const fields = inspectPage();
+    const input = fields.find(f => f.name === 'applicant_name');
+    expect(input).toBeDefined();
+    expect(input?.label).toBe('Applicant Name');
+  });
+
   it('handles page with no form fields', () => {
     const simple = `
       <!DOCTYPE html><html><body><div>No fields</div></body></html>

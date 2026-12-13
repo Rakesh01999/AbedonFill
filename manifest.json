@@ -14,17 +14,11 @@
     "service_worker": "src/background/service-worker.ts",
     "type": "module"
   },
-  "content_scripts": [
-    {
-      "js": ["src/content/content-script.ts"],
-      "matches": ["<all_urls>"],
-      "run_at": "document_start"
-    }
-  ],
   "permissions": [
     "storage",
     "activeTab",
-    "sidePanel"
+    "sidePanel",
+    "scripting"
   ],
   "host_permissions": []
 }

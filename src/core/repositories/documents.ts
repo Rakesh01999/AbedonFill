@@ -35,8 +35,8 @@ export class DocumentsRepository {
     profile.data.documents = [...profile.data.documents, record];
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Update a document record at the given index.
@@ -49,8 +49,8 @@ export class DocumentsRepository {
     profile.data.documents[index] = { ...profile.data.documents[index], ...partial };
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Remove a document record at the given index.
@@ -63,8 +63,8 @@ export class DocumentsRepository {
     profile.data.documents.splice(index, 1);
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Get a document record by index from the profile.

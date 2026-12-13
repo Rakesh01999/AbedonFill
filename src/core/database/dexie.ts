@@ -67,16 +67,18 @@ interface ProfileData {
 
 /** Dexie database instance */
 class VaultDatabase extends Dexie {
-  profiles!: Table<ProfileData, number>;
-  education!: Table<ProfileData['education'][number], number>;
-  experience!: Table<ProfileData['experience'][number], number>;
-  documents!: Table<ProfileData['documents'][number], number>;
+  profiles!: Table<any, string>;
+  vault!: Table<any, string>;
+  education!: Table<any, string>;
+  experience!: Table<any, string>;
+  documents!: Table<any, string>;
 
   constructor() {
     super('AbedonFillVault');
     // Define stores on constructor for Dexie 4+ compatibility
     this.version(DATABASE_VERSION).stores({
       profiles: 'id',
+      vault: 'id',
       education: 'id',
       experience: 'id',
       documents: 'id',

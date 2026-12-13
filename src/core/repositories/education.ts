@@ -35,8 +35,8 @@ export class EducationRepository {
     profile.data.education = [...profile.data.education, newRecord];
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Update an education record at the given index.
@@ -49,8 +49,8 @@ export class EducationRepository {
     profile.data.education[index] = { ...profile.data.education[index], ...partial };
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Remove an education record at the given index.
@@ -63,8 +63,8 @@ export class EducationRepository {
     profile.data.education.splice(index, 1);
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Get a education record by index from the profile.

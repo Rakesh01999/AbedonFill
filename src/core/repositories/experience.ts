@@ -26,8 +26,8 @@ export class ExperienceRepository {
     profile.data.experience = [...profile.data.experience, newRecord];
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Update an experience record at the given index.
@@ -40,8 +40,8 @@ export class ExperienceRepository {
     profile.data.experience[index] = { ...profile.data.experience[index], ...partial };
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Remove an experience record at the given index.
@@ -54,8 +54,8 @@ export class ExperienceRepository {
     profile.data.experience.splice(index, 1);
     profile.updatedAt = new Date().toISOString();
 
-    const updated = await profilesRepository.update(profileId, profile.data);
-    return updated;
+    await profilesRepository.update(profileId, profile.data);
+    return profilesRepository.read(profileId);
   }
 
   /** Get an experience record by index from the profile.

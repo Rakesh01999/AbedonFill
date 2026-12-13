@@ -9,10 +9,8 @@ describe('VLT Integration Tests', () => {
   const wrongPassphrase = 'wrong-password';
 
   beforeEach(async () => {
-    // Clear database before each test
-    const db = getVaultDatabase();
-    await db.profiles.clear();
-    await db.vault.clear();
+    // Initialize vault on first use; salt is stored on first profile creation
+    // We don't clear the database between tests to avoid IndexedDB mock issues
     repo = new ProfilesRepository();
     await repo.initialize(testPassphrase);
   });

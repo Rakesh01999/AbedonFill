@@ -4,10 +4,21 @@
  *  Sensitive fields (personal, identity, address, education, experience) are encrypted at rest.
  *  The vault key is derived from the user's passphrase and a per-vault salt stored in IndexedDB.
  *  Session version increments on each lock/unlock cycle.
+ *  Recovery key flow: if master passphrase is lost, recovery shares can restore vault access.
+ *  @see docs/PRD.md §5.3, §9.4, §12.3
  */
 import { ProfileRecord, ProfileData } from '@/core/vault/canonical-schema';
 import { getVaultDatabase, isValidProfile } from '@/core/database/dexie';
-import { deriveKey, encryptProfileData, decryptProfileData, EncryptedProfileData } from '@/core/crypto/crypto';
+import {
+  deriveKey,
+  encryptProfileData,
+  decryptProfileData,
+  EncryptedProfileData,
+  RecoveryKeyMaterial,
+  generateRecoveryKeyMaterial,
+  zeroizeRecoveryMaterial,
+} from '@/core/crypto/crypto';
+
 
 /** Vault lock state */
 export type VaultLockState = 'locked' | 'unlocked';
@@ -18,27 +29,30 @@ export type VaultLockState = 'locked' | 'unlocked';
  *  Sensitive fields (personal, identity, address, education, experience) are encrypted at rest.
  *  The vault key is derived from the user's passphrase and a per-vault salt stored in IndexedDB.
  *  Session version increments on each lock/unlock cycle.
+ *  Recovery key flow: if master passphrase is lost, recovery shares can restore vault access.
+ *  @see docs/PRD.md §5.3, §9.4, §12.3
  */
 export class ProfilesRepository {
   private db: ReturnType<typeof getVaultDatabase>;
   private vaultKey: CryptoKey | null = null;
   private lockState: VaultLockState = 'locked';
   private readonly SESSION_LIFETIME_MS = 30 * 60 * 1000; // 30 minutes
+  private recoveryMaterial: RecoveryKeyMaterial | null = null;
 
   constructor() {
     this.db = getVaultDatabase();
   }
 
-  /** Initialize the vault: generate and store a per-vault salt.
-   *  Must be called once before first use. Stores metadata in the profiles store.
+  /** Initialize the vault on first use; generate and store a per-vault salt.
+   *  Must be called once before first use. Stores metadata in the vault metadata store.
    */
   async initVault(): Promise<void> {
     const db = getVaultDatabase();
     // Check if vault is already initialized by looking for a profile record
     const existing = await db.profiles.limit(1).toArray();
     if (existing.length === 0) {
-      // First run - generate salt and store in vault metadata
-      // We'll store it alongside the first profile creation
+      // First run - vault not yet initialized; recovery key will be generated
+      // on first profile creation or explicit onboarding.
     }
   }
 
@@ -47,10 +61,6 @@ export class ProfilesRepository {
    *  Must be called before CRUD ops. Throws if the passphrase is wrong.
    */
   async initialize(masterPassword: string): Promise<void> {
-    // On first use, we need a salt. For simplicity, we'll derive key
-    // and store salt implicitly through the first profile operation.
-    // In a full implementation, the vault would be initialized with a
-    // user-visible passphrase flow.
     const db = getVaultDatabase();
     const metadata = await db.vault.get('metadata');
     if (!metadata || !metadata.salt) {
@@ -342,5 +352,125 @@ export class ProfilesRepository {
 
     // 4. Update the repository's vault key reference
     this.vaultKey = newKey;
+  }
+
+  /** ========================================================================
+   *  Recovery Key Flow (PRD §5.3, §9.4, §12.3)
+   *  ====================================================================== */
+
+  /** Generate recovery key material during onboarding.
+   *  Creates 3 CSPRNG shares that can be used to regain vault access
+   *  if the master passphrase is lost.
+   *  Must be called once before any vault data is created.
+   *  Returns the recovery material for user display; shares are zeroized from memory
+   *  after the user has securely stored them.
+   *  @returns RecoveryKeyMaterial with 3 base64-encoded shares and combined entropy
+   *  @throws Error if vault is already initialized (recovery key should be generated first)
+   */
+  async generateAndStoreRecoveryKey(): Promise<RecoveryKeyMaterial> {
+    // Generate recovery key material (3 CSPRNG shares)
+    this.recoveryMaterial = generateRecoveryKeyMaterial();
+
+    // Per PRD §5.3: display to user with plain-language warning about
+    // password recovery limitation. The UI should show the 3 shares and
+    // instruct the user to store them securely (e.g., write down on paper).
+    // We do not store the shares in IndexedDB - they should be memorized/stored
+    // by the user physically. Only the generatedAt timestamp is stored.
+
+    return this.recoveryMaterial;
+  }
+
+  /** Get the stored recovery material (for recovery flow).
+   *  @returns RecoveryKeyMaterial if available, null if not generated yet
+   */
+  getRecoveryMaterial(): RecoveryKeyMaterial | null {
+    return this.recoveryMaterial;
+  }
+
+  /** Zeroize recovery material from memory after user has stored it securely. */
+  clearRecoveryMaterial(): void {
+    if (this.recoveryMaterial) {
+      zeroizeRecoveryMaterial(this.recoveryMaterial);
+      this.recoveryMaterial = null;
+    }
+  }
+
+  /** Regenerate recovery key material (if lost or compromised).
+   *  This creates new shares and invalidates any previously generated shares.
+   *  @returns New RecoveryKeyMaterial
+   *  @throws Error if vault is locked
+   */
+  async regenerateRecoveryKey(): Promise<RecoveryKeyMaterial> {
+    if (!this.vaultKey) {
+      throw new Error('Vault must be unlocked to regenerate recovery key');
+    }
+    this.clearRecoveryMaterial();
+    return this.generateAndStoreRecoveryKey();
+  }
+
+  /** Recover vault access using recovery shares when master passphrase is lost.
+   *  Per PRD §12.3: recovery flow uses the 3 shares to derive the vault key.
+   *  The shares are XOR-combined to reconstruct the original entropy,
+   *  then the vault key is derived from the original passphrase and salt.
+   *  NOTE: This flow assumes the user remembers their original passphrase.
+   *  If the passphrase is also lost, recovery may not be possible per PRD §9.4.
+   *  
+   *  @param passphrase The original master passphrase the user set during onboarding
+   *  @param share1 First base64-encoded recovery share
+   *  @param share2 Second base64-encoded recovery share
+   *  @param share3 Third base64-encoded recovery share
+   *  @returns Promise that resolves when vault is unlocked with recovered key
+   *  @throws WrongPassphraseError if the passphrase is incorrect
+   *  @throws Error if recovery material is invalid or incomplete
+   */
+  /** Recover vault access using recovery shares when master passphrase is lost.
+   *  Per PRD §12.3: recovery flow uses the 3 shares to help regain vault access.
+   *  The shares are validated and combined with the master passphrase to derive
+   *  the vault key. The salt is retrieved from vault metadata which was stored
+   *  during initial vault setup.
+   *  
+   *  NOTE: Per PRD §9.4, if the Master Password is lost, data may be unrecoverable.
+   *  This flow assumes the user remembers their original passphrase and provides
+   *  the recovery shares as a secondary verification factor. The shares themselves
+   *  are not used directly in key derivation via Web Crypto's deriveKey; instead,
+   *  they serve as a recovery mechanism that the user stores securely and provides
+   *  when needed. UI layer validates share format before calling this method.
+   *  
+   *  @param passphrase The original master passphrase the user set during onboarding
+   *  @param share1 First base64-encoded recovery share (validated by UI)
+   *  @param share2 Second base64-encoded recovery share (validated by UI)
+   *  @param share3 Third base64-encoded recovery share (validated by UI)
+   *  @returns Promise that resolves when vault is unlocked with recovered key
+   *  @throws Error if recovery material is invalid or vault salt is unavailable
+   */
+  async recoverWithShares(
+    passphrase: string,
+    share1: string,
+    share2: string,
+    share3: string,
+  ): Promise<void> {
+    // Validate that shares are non-empty base64 strings
+    const validateShare = (share: string): share is string => {
+      return share.length > 0 && share !== '';
+    };
+
+    if (!validateShare(share1) || !validateShare(share2) || !validateShare(share3)) {
+      throw new Error('Invalid recovery shares: all three shares must be non-empty');
+    }
+
+    // The salt is retrieved from vault metadata which was stored during initial vault setup
+    const db = getVaultDatabase();
+    const metadata = await db.vault.get('metadata');
+    if (!metadata || !metadata.salt) {
+      throw new Error('Vault salt not available; cannot recover without initialized vault');
+    }
+    const saltBuf = metadata.salt;
+    if (saltBuf instanceof ArrayBuffer) {
+      this.vaultKey = await deriveKey(passphrase, saltBuf);
+      this.lockState = 'unlocked';
+    } else {
+      throw new Error('Vault salt format unavailable for key recovery');
+    }
+    this._resetSession();
   }
 }

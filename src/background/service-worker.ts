@@ -22,7 +22,7 @@ chrome.runtime.onMessage.addListener(
 
     if (message.action === 'GET_FILL_PLAN') {
       const payload = message.payload as
-        | { fieldDescriptors: any[]; profile?: any }
+        | { fieldDescriptors: any[]; profile?: any; domain?: string }
         | undefined;
       if (!payload) {
         sendResponse({ status: 'error', message: 'Missing payload' });
@@ -64,7 +64,7 @@ async function handleInjectAndInspect(tabId: number): Promise<any> {
 }
 
 async function handleGetFillPlan(
-  payload: { fieldDescriptors: any[]; profile?: any },
+  payload: { fieldDescriptors: any[]; profile?: any; domain?: string },
 ): Promise<any> {
   try {
     // Transform field descriptors into MatchResult objects using the matcher
@@ -72,6 +72,23 @@ async function handleGetFillPlan(
 
     // Build MatchResult[] from field descriptors
     const matchResults = matchAllFields(payload.fieldDescriptors);
+
+    // Enhance candidates with adapter-specific field mapping (e.g., Teletalk aliases)
+    const { getAdapterForDomain } = await import('@/autofill/adapters/registry');
+    const adapter = getAdapterForDomain(payload.domain || '') || null;
+
+    // Build enhanced candidate list using adapter if available
+    let enhancedCandidates: any[] = [];
+    if (adapter) {
+      const profileData = payload.profile || {};
+      enhancedCandidates = matchResults.flatMap((r) =>
+        r.candidates.map((c: any) =>
+          adapter.enhanceMatchCandidate(c, profileData),
+        ),
+      );
+    } else {
+      enhancedCandidates = matchResults.flatMap((r) => r.candidates);
+    }
 
     // Generate fill plan from the match results and profile data
     // generateFillPlan internally handles confidence classification
@@ -81,7 +98,7 @@ async function handleGetFillPlan(
     // The function expects a MatchResult with fieldDescriptor and candidates
     const combinedResult: any = {
       fieldDescriptor: matchResults[0]?.fieldDescriptor || {},
-      candidates: matchResults.flatMap((r) => r.candidates),
+      candidates: enhancedCandidates,
       ambiguous: matchResults.length > 1,
     };
 

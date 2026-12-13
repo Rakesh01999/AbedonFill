@@ -4,14 +4,23 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log('AbedonFill Extension installed');
 });
 
-// Example of how to inject content script on user action
-export async function injectContentScript(tabId: number) {
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.action === 'INJECT_AND_INSPECT') {
+    handleInjectAndInspect(message.tabId).then(sendResponse);
+    return true; // Keep channel open
+  }
+});
+
+async function handleInjectAndInspect(tabId: number) {
   try {
     await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ['assets/content-script.ts-PQvqp-v5.js'], // This path will need to be dynamic or managed
+      target: { tabId, allFrames: false },
+      files: ['assets/content.js'],
+      world: 'ISOLATED',
     });
+    return await chrome.tabs.sendMessage(tabId, { action: 'INSPECT_PAGE' });
   } catch (error) {
-    console.error('Failed to inject content script:', error);
+    console.error('Injection or inspection failed:', error);
+    return { status: 'error', message: String(error) };
   }
 }

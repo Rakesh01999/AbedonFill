@@ -33,7 +33,7 @@
 | FR-009 | Field mapping preview | AFE-07 | Pending |
 | FR-010 | User-triggered fill (no silent injection) | AFE-08 | Pending |
 | FR-011 | No auto-submit | AFE-07 | Pending |
-| FR-012 | Bangla-English alias matching | AFE-04 | Pending |
+| FR-012 | Bangla-English alias matching | AFE-04 | Completed |
 | FR-013 | Site-specific Bangladesh adapter (Teletalk) | ADP-01, ADP-02 | Pending |
 | FR-014 | Multiple profiles | VLT-05 | Pending |
 | FR-015 | Optional BYOS connector | SYC-01 | Pending (Optional) |

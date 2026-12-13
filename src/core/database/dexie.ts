@@ -100,6 +100,15 @@ export function getProfilesStore() {
   return getVaultDatabase().profiles;
 }
 
+/** Get the profiles repository instance (handles encryption/decryption transparently) */
+export function getProfilesRepository() {
+  return new (window as any).AbedonFillProfilesRepository || (() => {
+    // Lazy init - the ProfilesRepository will be registered by the bootstrap
+    // This is a placeholder; in practice, import directly from '@/core/repositories/profiles'
+    throw new Error('ProfilesRepository not initialized');
+  })();
+}
+
 /** Get the education store */
 export function getEducationStore() {
   return getVaultDatabase().education;

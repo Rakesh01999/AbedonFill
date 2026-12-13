@@ -12,6 +12,8 @@ export interface ProfileRecord {
   id: string;
   /** Vault session version - increments on each lock/unlock */
   sessionVersion: number;
+  /** Schema version of the profile data - increments on schema changes */
+  schemaVersion: number;
   /** Human-readable label for the profile (e.g. "Default", "Resume 2024") */
   label: string;
   /** Timestamp when profile was created (ISO string) */

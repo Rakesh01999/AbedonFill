@@ -1,0 +1,201 @@
+export interface AliasDictionaryEntry {
+  alias: string;
+  canonical: string;
+}
+
+export interface AliasDictionary {
+  version: string;
+  entries: ReadonlyArray<AliasDictionaryEntry>;
+}
+
+export function normalizeLabel(text: string): string {
+  if (typeof text !== 'string') {
+    return '';
+  }
+  let result = text.normalize('NFC');
+  result = result.replace(/\s+/g, ' ').trim();
+  result = result.toLowerCase();
+  result = result.replace(/['\"`]/g, '');
+  return result;
+}
+
+export const aliasDictionary: AliasDictionary = {
+  version: '1.0.0',
+  entries: [
+    // Personal information - English aliases
+    { alias: 'full name', canonical: 'fullName' },
+    { alias: 'full_name', canonical: 'fullName' },
+    { alias: 'fullname', canonical: 'fullName' },
+    { alias: 'name', canonical: 'fullName' },
+    { alias: 'first name', canonical: 'fullName' },
+    { alias: 'first_name', canonical: 'fullName' },
+    { alias: 'last name', canonical: 'fullName' },
+    { alias: 'last_name', canonical: 'fullName' },
+
+    // Bangla personal aliases
+    { alias: 'নাম', canonical: 'nameBn' },
+    { alias: 'নাম Full', canonical: 'nameBn' },
+    { alias: 'পূর্তি নাম', canonical: 'nameBn' },
+
+    // Name English
+    { alias: 'english name', canonical: 'nameEn' },
+    { alias: 'english_name', canonical: 'nameEn' },
+    { alias: 'en name', canonical: 'nameEn' },
+
+    // Nation / Country (singular/plural disambiguation)
+    { alias: 'nation', canonical: 'country' },
+
+    // Date of birth
+    { alias: 'date of birth', canonical: 'dateOfBirth' },
+    { alias: 'dob', canonical: 'dateOfBirth' },
+    { alias: 'birth date', canonical: 'dateOfBirth' },
+    { alias: 'birthday', canonical: 'dateOfBirth' },
+    { alias: 'birth_date', canonical: 'dateOfBirth' },
+    { alias: 'জন্ম তারিখ', canonical: 'dateOfBirth' },
+    { alias: 'জন্ম_date', canonical: 'dateOfBirth' },
+
+    // Gender
+    { alias: 'gender', canonical: 'gender' },
+    { alias: 'sex', canonical: 'gender' },
+    { alias: 'l gender', canonical: 'gender' },
+    { alias: 'Male', canonical: 'gender' },
+    { alias: 'Female', canonical: 'gender' },
+
+    // Nationality
+    { alias: 'nationality', canonical: 'nationality' },
+    { alias: 'country of citizenship', canonical: 'nationality' },
+    { alias: 'নacionality', canonical: 'nationality' },
+    { alias: 'দেশ', canonical: 'nationality' },
+        // Email
+    { alias: 'email', canonical: 'email' },
+    { alias: 'e-mail', canonical: 'email' },
+    { alias: 'e_mail', canonical: 'email' },
+    { alias: 'email address', canonical: 'email' },
+    { alias: 'ইমেইল', canonical: 'email' },
+    { alias: 'email address bn', canonical: 'email' },
+
+    // Mobile/Phone
+    { alias: 'mobile', canonical: 'mobile' },
+    { alias: 'phone', canonical: 'mobile' },
+    { alias: 'phone number', canonical: 'mobile' },
+    { alias: 'mobile number', canonical: 'mobile' },
+    { alias: 'cell', canonical: 'mobile' },
+    { alias: 'portable', canonical: 'mobile' },
+    { alias: 'mobile phone', canonical: 'mobile' },
+    { alias: 'সেলुलায়ার', canonical: 'mobile' },
+    { alias: 'মোবাইল', canonical: 'mobile' },
+    { alias: 'ফোন', canonical: 'mobile' },
+
+    // Alternate phone
+    { alias: 'alternate phone', canonical: 'alternatePhone' },
+    { alias: 'alternate_phone', canonical: 'alternatePhone' },
+    { alias: 'second phone', canonical: 'alternatePhone' },
+    { alias: 'second_phone', canonical: 'alternatePhone' },
+    { alias: 'alternative phone', canonical: 'alternatePhone' },
+    { alias: 'অনুষ্ঠান ফোন', canonical: 'alternatePhone' },
+
+    // Address - English
+    { alias: 'present address', canonical: 'presentAddress' },
+    { alias: 'permanent address', canonical: 'permanentAddress' },
+    { alias: 'address', canonical: 'presentAddress' },
+    { alias: 'street', canonical: 'presentAddress' },
+    { alias: 'street address', canonical: 'presentAddress' },
+
+    // Address - Bangla
+    { alias: 'বর্তমান ঠিকানা', canonical: 'presentAddress' },
+    { alias: 'স্থায়ী ঠিকানা', canonical: 'permanentAddress' },
+    { alias: 'ঠিকানা', canonical: 'presentAddress' },
+
+    // Division
+    { alias: 'division', canonical: 'division' },
+    { alias: 'division name', canonical: 'division' },
+    { alias: 'বিভাগ', canonical: 'division' },
+
+    // District
+    { alias: 'district', canonical: 'district' },
+    { alias: 'district name', canonical: 'district' },
+    { alias: 'জেলা', canonical: 'district' },
+
+    // Upazila
+    { alias: 'upazila', canonical: 'upazila' },
+    { alias: 'upazila name', canonical: 'upazila' },
+    { alias: 'thana', canonical: 'upazila' },
+    { alias: 'Upazilla', canonical: 'upazila' },
+
+    // Postcode/ZIP
+    { alias: 'postcode', canonical: 'postcode' },
+    { alias: 'zip', canonical: 'postcode' },
+    { alias: 'zip code', canonical: 'postcode' },
+    { alias: 'postal code', canonical: 'postcode' },
+    { alias: 'pincode', canonical: 'postcode' },
+    { alias: 'post code', canonical: 'postcode' },
+    { alias: 'পোস্টাল কোড', canonical: 'postcode' },
+
+    // Country
+    { alias: 'country', canonical: 'country' },
+
+    // Education
+    { alias: 'exam', canonical: 'exam' },
+    { alias: 'qualification', canonical: 'exam' },
+    { alias: 'degree', canonical: 'exam' },
+    { alias: 'শিক্ষাবirge', canonical: 'exam' },
+    { alias: 'result', canonical: 'result' },
+    { alias: 'grade', canonical: 'result' },
+    { alias: 'gpa', canonical: 'result' },
+    { alias: 'year of passing', canonical: 'year' },
+    { alias: 'passing year', canonical: 'year' },
+    { alias: 'passing_year', canonical: 'year' },
+    { alias: 'year', canonical: 'year' },
+    { alias: 'roll number', canonical: 'roll' },
+    { alias: 'roll', canonical: 'roll' },
+    { alias: 'registration number', canonical: 'registration' },
+    { alias: 'registration', canonical: 'registration' },
+
+    // Experience
+    { alias: 'organization', canonical: 'organization' },
+    { alias: 'company', canonical: 'organization' },
+    { alias: 'employer', canonical: 'organization' },
+    { alias: 'title', canonical: 'title' },
+    { alias: 'position', canonical: 'title' },
+    { alias: 'job title', canonical: 'title' },
+    { alias: 'from date', canonical: 'from' },
+    { alias: 'start date', canonical: 'from' },
+    { alias: 'from_date', canonical: 'from' },
+    { alias: 'to date', canonical: 'to' },
+    { alias: 'end date', canonical: 'to' },
+    { alias: 'to_date', canonical: 'to' },
+    { alias: 'responsibilities', canonical: 'responsibilities' },
+    { alias: 'reference', canonical: 'reference' },
+
+    // Skills
+    { alias: 'skill', canonical: 'name' },
+    { alias: 'skills', canonical: 'name' },
+    { alias: 'skill name', canonical: 'name' },
+    { alias: 'skillset', canonical: 'name' },
+    { alias: 'category', canonical: 'category' },
+    { alias: 'technical', canonical: 'category' },
+    { alias: 'language', canonical: 'category' },
+    { alias: 'certification', canonical: 'category' },
+  ],
+};
+
+export function lookupCanonical(alias: string, dictionary: Readonly<AliasDictionary> = aliasDictionary): string | undefined {
+  const normalized = normalizeLabel(alias);
+  for (const entry of dictionary.entries) {
+    if (normalizeLabel(entry.alias) === normalized) {
+      return entry.canonical;
+    }
+  }
+  return undefined;
+}
+
+export function lookupAllMatches(alias: string, dictionary: Readonly<AliasDictionary> = aliasDictionary): ReadonlyArray<string> {
+  const normalized = normalizeLabel(alias);
+  const matches: Array<string> = [];
+  for (const entry of dictionary.entries) {
+    if (normalizeLabel(entry.alias) === normalized) {
+      matches.push(entry.canonical);
+    }
+  }
+  return matches;
+}

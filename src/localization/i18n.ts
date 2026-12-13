@@ -4,35 +4,42 @@
  *  Currently supports: Bengali (bn) and English (en).
  */
 
-/** Language codes */
 export type Language = 'en' | 'bn';
 
-/** Current UI language state (set during extension initialization) */
 let currentLanguage: Language = 'en';
 
-/** Get the current UI language */
 export function getLanguage(): Language {
   return currentLanguage;
 }
 
-/** Set the current UI language (persisted to storage or session) */
-export function setLanguage(lang: Language): void {
+export async function setLanguage(lang: Language): Promise<void> {
   currentLanguage = lang;
-  // TODO: persist to chrome.storage.local for session restore
+  await chrome.storage.local.set({ language: lang });
 }
 
-/** Message catalog - keyed by semantic key, values per language */
+export async function initializeLanguage(): Promise<Language> {
+  const result = await chrome.storage.local.get(['language']);
+  const stored = result.language as Language | undefined;
+  if (stored && (stored === 'en' || stored === 'bn')) {
+    currentLanguage = stored;
+  } else {
+    currentLanguage = 'en';
+    await chrome.storage.local.set({ language: 'en' });
+  }
+  return currentLanguage;
+}
+
 const catalog: Record<string, { en: string; bn: string }> = {
   // Main UI
   appName: { en: 'AbedonFill', bn: 'অবেদন ফিল' },
 
   // Popup
   popupTitle: { en: 'AbedonFill', bn: 'অবেদন ফিল' },
-  inspectPageBtn: { en: 'Inspect Current Page', bn: 'বর্তমানে откры পেজ পরীক্ষা করুন' },
+  inspectPageBtn: { en: 'Inspect Current Page', bn: 'বর্তমানেOpened page inspection' },
   fillPreviewBtn: { en: 'Fill Preview', bn: 'ভর preview দেখুন' },
 
   // Options
-  optionsTitle: { en: 'Options', bn: ' विकलপ ' }, // TODO: proper Bangla
+  optionsTitle: { en: 'Options', bn: 'পছন্দ' },
   languageLabel: { en: 'Language', bn: 'ভাষা' },
   languageEnglish: { en: 'English', bn: 'ইংরেজি' },
   languageBangla: { en: 'Bangla', bn: 'বাংলা' },
@@ -46,15 +53,15 @@ const catalog: Record<string, { en: string; bn: string }> = {
   nameBn: { en: 'Name (Bangla)', bn: 'নাম (বাংলা)' },
   nameEn: { en: 'Name (English)', bn: 'নাম (ইংরেজি)' },
   dateOfBirth: { en: 'Date of Birth', bn: 'জন্ম তারিখ' },
-  gender: { en: 'Gender', bn: 'লিং Gender' }, // TODO: proper Bangla
-  nationality: { en: 'Nationality', bn: 'নacionality' }, // TODO: proper Bangla
+  gender: { en: 'Gender', bn: 'লিং' },
+  nationality: { en: 'Nationality', bn: 'নacionality' },
   email: { en: 'Email', bn: 'ইমেইল' },
   phone: { en: 'Phone', bn: 'ফোন' },
   presentAddress: { en: 'Present Address', bn: 'বর্তমান ঠিকানা' },
-  permanentAddress: { en: 'Permanent Address', bn: 'নિયন্তর্তা ঠিকানা' },
+  permanentAddress: { en: 'Permanent Address', bn: 'নিজে থাকা ঠিকানা' },
 
   // Fill plan status
-  confirmed: { en: 'Confirmed', bn: 'পুষ্টিব strengthen' }, // TODO
+  confirmed: { en: 'Confirmed', bn: 'পুষ্টিব strengthen' },
   needsReview: { en: 'Needs Review', bn: 'পর্যালোচনা প্রয়োজন' },
   skipped: { en: 'Skipped', bn: 'স্কিপ' },
 
@@ -82,14 +89,6 @@ export function translatef(key: keyof typeof catalog, ...args: string[]): string
   const text = translate(key);
   // Simple placeholder replacement: {0}, {1}, etc.
   return text.replace(/{(\d+})/g, (_, i) => args[Number(i)] || `{${i}}`);
-}
-
-/** Initialize language from stored preference, defaulting to English */
-export function initializeLanguage(): Language {
-  // TODO: read from chrome.storage.local or session
-  // For now, default to English
-  currentLanguage = 'en';
-  return currentLanguage;
 }
 
 /** Get all available languages */

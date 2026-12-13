@@ -1,0 +1,66 @@
+﻿
+Running 3 tests using 1 worker
+
+  Γ£ÿ  1 tests\e2e\vault-browser.test.ts:3:1 ΓÇ║ vault initialize and check locked state (408ms)
+  Γ£ÿ  2 tests\e2e\vault-browser.test.ts:15:1 ΓÇ║ vault unlock with correct passphrase (149ms)
+  Γ£ÿ  3 tests\e2e\vault-browser.test.ts:26:1 ΓÇ║ vault lock after manual lock (143ms)
+
+
+  1) tests\e2e\vault-browser.test.ts:3:1 ΓÇ║ vault initialize and check locked state ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+
+    Error: page.goto: net::ERR_ABORTED at chrome-extension://__MSG_EXTENSION_ID___/options.html
+    Call log:
+      - navigating to "chrome-extension://__MSG_EXTENSION_ID___/options.html", waiting until "load"
+
+
+      4 |   // Navigate to the extension's options page
+      5 |   // The extension must be loaded in the browser for this to work
+    > 6 |   await page.goto('chrome-extension://__MSG_EXTENSION_ID___/options.html');
+        |              ^
+      7 |   
+      8 |   // Wait for vault status to be visible
+      9 |   await expect(page.locator('[data-vault-status]')).toBeVisible({ timeout: 5000 });
+        at E:\work\AbedonFill\tests\e2e\vault-browser.test.ts:6:14
+
+    Error Context: test-results\tests-e2e-vault-browser-va-f3f2d-lize-and-check-locked-state\error-context.md
+
+  2) tests\e2e\vault-browser.test.ts:15:1 ΓÇ║ vault unlock with correct passphrase ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+
+    Error: page.goto: net::ERR_ABORTED at chrome-extension://__MSG_EXTENSION_ID___/options.html
+    Call log:
+      - navigating to "chrome-extension://__MSG_EXTENSION_ID___/options.html", waiting until "load"
+
+
+      14 |
+      15 | test('vault unlock with correct passphrase', async ({ page }) => {
+    > 16 |   await page.goto('chrome-extension://__MSG_EXTENSION_ID___/options.html');
+         |              ^
+      17 |   
+      18 |   // Input passphrase and unlock
+      19 |   await page.fill('[data-passphrase-input]', 'test-password');
+        at E:\work\AbedonFill\tests\e2e\vault-browser.test.ts:16:14
+
+    Error Context: test-results\tests-e2e-vault-browser-vault-unlock-with-correct-passphrase\error-context.md
+
+  3) tests\e2e\vault-browser.test.ts:26:1 ΓÇ║ vault lock after manual lock ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+
+    Error: page.goto: net::ERR_ABORTED at chrome-extension://__MSG_EXTENSION_ID___/options.html
+    Call log:
+      - navigating to "chrome-extension://__MSG_EXTENSION_ID___/options.html", waiting until "load"
+
+
+      25 |
+      26 | test('vault lock after manual lock', async ({ page }) => {
+    > 27 |   await page.goto('chrome-extension://__MSG_EXTENSION_ID___/options.html');
+         |              ^
+      28 |   
+      29 |   // Unlock first
+      30 |   await page.fill('[data-passphrase-input]', 'test-password');
+        at E:\work\AbedonFill\tests\e2e\vault-browser.test.ts:27:14
+
+    Error Context: test-results\tests-e2e-vault-browser-vault-lock-after-manual-lock\error-context.md
+
+  3 failed
+    tests\e2e\vault-browser.test.ts:3:1 ΓÇ║ vault initialize and check locked state ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    tests\e2e\vault-browser.test.ts:15:1 ΓÇ║ vault unlock with correct passphrase ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    tests\e2e\vault-browser.test.ts:26:1 ΓÇ║ vault lock after manual lock ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ

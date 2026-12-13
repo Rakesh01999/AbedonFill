@@ -1,0 +1,52 @@
+﻿
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mE:/work/AbedonFill[39m
+
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mnormalizeLabel[2m > [22mcollapses whitespace
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mnormalizeLabel[2m > [22mlowercases
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mnormalizeLabel[2m > [22mstrips quotes and backticks
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22maliasDictionary structure[2m > [22mhas version 1.0.0
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22maliasDictionary structure[2m > [22mhas entries array
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22maliasDictionary structure[2m > [22mhas entries with alias and canonical
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "Full Name" to fullName
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "full_name" to fullName
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "name" to fullName
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª¿αª╛αª«" to nameBn
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "mobile" to mobile
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª«αºïαª¼αª╛αªçαª▓" to mobile
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "email" to email
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αªçαª«αºçαªçαª▓" to email
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "dob" to dateOfBirth
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª£αª¿αºìαª« αªñαª╛αª░αª┐αªû" to dateOfBirth
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "gender" to gender
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "division" to division
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª£αºçαª▓αª╛" to district
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "upazila" to upazila
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "postcode" to postcode
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª¬αºïαª╕αºìαªƒαª╛αª▓ αªòαºïαªí" to postcode
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "present address" to presentAddress
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª¼αª░αºìαªñαª«αª╛αª¿ αªáαª┐αªòαª╛αª¿αª╛" to presentAddress
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "permanent address" to permanentAddress
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "αª╕αºìαªÑαª╛αª»αª╝αºÇ αªáαª┐αªòαª╛αª¿αª╛" to permanentAddress
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "exam" to exam
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "result" to result
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "year" to year
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "organization" to organization
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "title" to title
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "responsibilities" to responsibilities
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "reference" to reference
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "skill" to name
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupCanonical[2m > [22mmaps "category" to category
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupAllMatches[2m > [22mreturns single match for unique alias
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupAllMatches[2m > [22mreturns all matches for ambiguous alias fullName/nameBn/nameEn
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupAllMatches[2m > [22mreturns match for Bangla name alias
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mlookupAllMatches[2m > [22mreturns match for English name alias
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mno collisions / accidental mappings[2m > [22mno two entries have the same normalized alias
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mno collisions / accidental mappings[2m > [22mcanonical fields are unique per normalized alias
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mcoverage: all entries map to known canonical fields[2m > [22mevery entry maps to a canonical field
+ [32mΓ£ô[39m tests/unit/autofill/matching/alias-dictionary.test.ts[2m > [22mAlias Dictionary (AFE-04)[2m > [22mcoverage: all entries map to known canonical fields[2m > [22mcanonical fields match expected profile schema
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m43 passed[39m[22m[90m (43)[39m
+[2m   Start at [22m 21:36:19
+[2m   Duration [22m 1.26s[2m (transform 103ms, setup 30ms, collect 83ms, tests 24ms, environment 660ms, prepare 111ms)[22m
+

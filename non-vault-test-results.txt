@@ -1,0 +1,88 @@
+﻿
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mE:/work/AbedonFill[39m
+
+node.exe : [2m9:45:17 PM[22m [33m[1m[vite][22m[39m [33mwarning: [33mDuplicate key "name" in object literal[33m
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2m9:45:17 PM...ct literal[33m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+14 |              salt: new Uint8Array(16),
+15 |              iterations: 100000,
+16 |              name: 'PBKDF2',
+   |              ^
+17 |            } as any),
+18 |          }),
+[39m
+  Plugin: [35mvite:esbuild[39m
+  File: [36mE:/work/AbedonFill/tests/unit/crypto/crypto-test.test.ts[39m
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mderiveKey can be called with pbkdf2 algorithm and correct parameters
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mderiveKey can be called with argon2id algorithm and correct parameters
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mstores and uses KDF parameters in vault metadata
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mgenerates recovery key material with 3 shares
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mzeroizes recovery key material
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mKDF test vectors - Argon2id[2m > [22mrecovery material entropy is 128 bits (16 bytes)
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mRecovery key design per PRD ┬º5.3, ┬º9.4, ┬º12.3[2m > [22mrecovery key material can be generated and displayed to user
+ [32mΓ£ô[39m tests/unit/crypto/crypto-test.test.ts[2m > [22mRecovery key design per PRD ┬º5.3, ┬º9.4, ┬º12.3[2m > [22mrecovery warning is shown during onboarding
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mgenerates plan with Needs review for medium-confidence matches
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mmarks dateOfBirth as masked and Needs review
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mmarks email as Confirmed
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mmarks sensitive fields as Needs review with masking
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mhandles unknown fields producing no candidates
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgenerateFillPlan[2m > [22mgenerates multi-field plan
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mdetermineFillAction[2m > [22mreturns auto-fill when all confirmed
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mdetermineFillAction[2m > [22mreturns preview when has needs-review
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mdetermineFillAction[2m > [22mreturns skip when all skipped
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mdetermineFillAction[2m > [22mreturns preview for mixed confirmed and needs-review
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgetConfirmedEntries[2m > [22mreturns confirmed entries
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mgetNeedsReviewEntries[2m > [22mreturns needs-review entries
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mallConfirmed[2m > [22mreturns true when all entries confirmed
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mallConfirmed[2m > [22mreturns false when some entries need review
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mhasNeedsReview[2m > [22mreturns true when some entries need review
+ [32mΓ£ô[39m tests/unit/autofill/engine/fill-plan.test.ts[2m > [22mAFE-07: Fill-Preview Workflow[2m > [22mhasNeedsReview[2m > [22mreturns false when all confirmed
+[90mstdout[2m | tests/unit/autofill/engine/afe-integration.test.ts[2m > [22m[2mAFE-08: Secure Field Injection[2m > [22m[2mwriteFillPlan behavior[2m > [22m[2monly fills Confirmed entries, skips Needs review
+[22m[39m[abedon-fill] Wrote value to field field1: Test Value
+
+[90mstdout[2m | tests/unit/autofill/engine/afe-integration.test.ts[2m > [22m[2mAFE-08: Secure Field Injection[2m > [22m[2mwriteFillPlan behavior[2m > [22m[2mdoes not overwrite existing user-entered values
+[22m[39m[abedon-fill] Not overwriting existing value in field: field1
+
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-02: Dynamic Dropdowns and Dependent Selectors[2m > [22mmatchField with dependent/selective labels[2m > [22mmaps district after division selection
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-02: Dynamic Dropdowns and Dependent Selectors[2m > [22mmatchField with dependent/selective labels[2m > [22mdoes not block on missing dependent options
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-02: Dynamic Dropdowns and Dependent Selectors[2m > [22mmatchField with dependent/selective labels[2m > [22mreports status when options are dynamically loaded
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-03: Repeated Education/Experience Sections[2m > [22mclassifyCandidate with repeated section fields[2m > [22mclassifies exam field from education section
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-03: Repeated Education/Experience Sections[2m > [22mclassifyCandidate with repeated section fields[2m > [22mclassifies result field from education section
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-03: Repeated Education/Experience Sections[2m > [22mclassifyCandidate with repeated section fields[2m > [22mclassifies title field from experience section
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-03: Repeated Education/Experience Sections[2m > [22mclassifyCandidate with repeated section fields[2m > [22mclassifies company field from experience section
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22mwriteFillPlan behavior[2m > [22monly fills Confirmed entries, skips Needs review
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22mwriteFillPlan behavior[2m > [22mdoes not overwrite existing user-entered values
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22mwriteFillPlan behavior[2m > [22mskips hard-sensitive fields (password, OTP, CAPTCHA)
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22menhanceFillPlanWithProfile logic[2m > [22minjects profile values into Confirmed entries
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22menhanceFillPlanWithProfile logic[2m > [22mhandles missing profile data gracefully
+ [32mΓ£ô[39m tests/unit/autofill/engine/afe-integration.test.ts[2m > [22mAFE-08: Secure Field Injection[2m > [22menhanceFillPlanWithProfile logic[2m > [22mpreserves canonical field mapping
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects text input with associated label
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects textarea
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects select with options
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects radio group
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects checkbox
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects file input
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mskips hidden inputs
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mskips disabled inputs
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects readonly input
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22muses aria-label when no visible label
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22muses aria-labelledby when no visible label
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mgenerates stable field identifiers
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mhandles page with no form fields
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mdetects multiple radio groups
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mhandles duplicate radio group names differently
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mgenerates stable IDs with Unicode characters
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mhandles input with no visible label or aria
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mignores invalid sibling text like status indicators
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mpreserves valid labels without colons
+ [32mΓ£ô[39m tests/unit/autofill/detection/inspector.test.ts[2m > [22mGeneric Form Detection (AFE-01)[2m > [22mhandles page with no form fields
+
+[2m Test Files [22m [1m[32m4 passed[39m[22m[90m (4)[39m
+[2m      Tests [22m [1m[32m57 passed[39m[22m[90m (57)[39m
+[2m   Start at [22m 21:45:16
+[2m   Duration [22m 1.81s[2m (transform 366ms, setup 103ms, collect 520ms, tests 156ms, environment 4.15s, prepare 599ms)[22m
+

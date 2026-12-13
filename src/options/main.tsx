@@ -3,9 +3,10 @@ import ReactDOM from 'react-dom/client';
 
 const Options = () => {
   return (
-    <div style={{ width: '400px', padding: '16px' }}>
-      <h1>AbedonFill Options</h1>
-      <p>Configuration coming soon.</p>
+    <div style={{ padding: '24px', fontFamily: 'system-ui, sans-serif', overflowY: 'auto', width: '440px' }}>
+      <h1>Options</h1>
+      <p>Language: English</p>
+      <button>Create Profile</button>
     </div>
   );
 };

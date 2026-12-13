@@ -33,9 +33,13 @@ export async function deriveKey(
   );
 
   const key = await crypto.subtle.deriveKey(
-    { name: 'AES-GCM' },
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations: 100000,
+    },
     keyMaterial,
-    { name: 'AES-GCM', length: AES_KEY_SIZE, salt },
+    { name: 'AES-GCM', length: AES_KEY_SIZE },
     false,
     ['encrypt', 'decrypt'],
   );
@@ -164,7 +168,7 @@ export async function decryptProfileData(
  *  Each field value is encrypted to "encryptedBlob|iv" format.
  *  Accepts PersonalDetails, IdentityDetails, or AddressDetails via structural typing.
  */
-async function encryptFieldSet(
+export async function encryptFieldSet(
   key: CryptoKey,
   obj: PersonalDetails | IdentityDetails | AddressDetails,
 ): Promise<Record<string, string>> {
@@ -185,7 +189,7 @@ async function encryptFieldSet(
 /** Decrypt a field set that was encrypted by encryptFieldSet.
  *  Accepts PersonalDetails, IdentityDetails, AddressDetails, or any Record<string,string>.
  */
-async function decryptFieldSet(
+export async function decryptFieldSet(
   key: CryptoKey,
   obj: Record<string, string> | AddressDetails,
 ): Promise<Record<string, string>> {
@@ -203,7 +207,7 @@ async function decryptFieldSet(
 }
 
 /** Encrypt an EducationRecord (fields that contain PII). */
-async function encryptEducationRecord(
+export async function encryptEducationRecord(
   key: CryptoKey,
   record: EducationRecord,
 ): Promise<Record<string, string>> {
@@ -238,7 +242,7 @@ async function encryptEducationRecord(
 }
 
 /** Decrypt an EducationRecord. */
-async function decryptEducationRecord(
+export async function decryptEducationRecord(
   key: CryptoKey,
   record: EducationRecord,
 ): Promise<EducationRecord> {
@@ -246,12 +250,12 @@ async function decryptEducationRecord(
 
   // Each field may have its own "encryptedBlob|iv" format
   for (const field of ['exam', 'result', 'year', 'roll', 'registration', 'organization', 'title', 'from', 'to', 'responsibilities', 'reference']) {
-    const storedValue = (record as any)[field];
+    const storedValue = (record as Record<string, unknown>)[field];
     if (storedValue == null || storedValue === '') continue;
     const [encryptedBlob, iv] = String(storedValue).split('|');
     if (encryptedBlob && iv) {
       const decryptedText = await decryptString(key, encryptedBlob, iv);
-      ;(decrypted as any)[field] = decryptedText;
+      ;(decrypted as Record<string, unknown>)[field] = decryptedText;
     }
   }
 
@@ -259,7 +263,7 @@ async function decryptEducationRecord(
 }
 
 /** Encrypt an ExperienceRecord (fields that contain PII). */
-async function encryptExperienceRecord(
+export async function encryptExperienceRecord(
   key: CryptoKey,
   record: ExperienceRecord,
 ): Promise<Record<string, string>> {
@@ -282,19 +286,19 @@ async function encryptExperienceRecord(
 }
 
 /** Decrypt an ExperienceRecord. */
-async function decryptExperienceRecord(
+export async function decryptExperienceRecord(
   key: CryptoKey,
   record: ExperienceRecord,
 ): Promise<ExperienceRecord> {
   const decrypted: ExperienceRecord = { ...record };
 
   for (const field of ['title', 'company', 'from', 'to', 'responsibilities', 'reference']) {
-    const storedValue = (record as any)[field];
+    const storedValue = (record as Record<string, unknown>)[field];
     if (storedValue == null || storedValue === '') continue;
     const [encryptedBlob, iv] = String(storedValue).split('|');
     if (encryptedBlob && iv) {
       const decryptedText = await decryptString(key, encryptedBlob, iv);
-      ;(decrypted as any)[field] = decryptedText;
+      ;(decrypted as Record<string, unknown>)[field] = decryptedText;
     }
   }
 
@@ -313,6 +317,15 @@ export interface EncryptedProfileData {
   skills: string[];
   documents: DocumentRecord[];
   customFields: Record<string, string>;
+}
+
+/** WrappedVaultKey is the encrypted form of the Vault Key,
+ *  stored alongside KDF parameters in vault metadata.
+ */
+export interface WrappedVaultKey {
+  keyVersion: number;
+  wrappedKey: string; // base64-encoded
+  wrapNonce: string; // base64-encoded, unique per wrap operation
 }
 
 /** ProfileData is the fully decrypted in-memory representation. */

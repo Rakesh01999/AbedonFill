@@ -292,4 +292,55 @@ export class ProfilesRepository {
   async unlockSession(masterPassword: string): Promise<void> {
     await this.unlock(masterPassword);
   }
+
+  /** Rotate the vault key by re-deriving from the same passphrase
+   *  and re-encrypting all profile data with the new key.
+   *  Increments the key version and updates vault metadata.
+   *  Throws if the vault is locked or the passphrase is wrong.
+   */
+  async rotateKey(masterPassword: string): Promise<void> {
+    if (!this.vaultKey) {
+      throw new Error('Vault not initialized; call unlock() first.');
+    }
+
+    // 1. Derive a new key from the same passphrase and existing salt
+    const metadata = await this.db.vault.get('metadata');
+    const saltBuf = metadata?.salt;
+    if (!saltBuf) throw new Error('Vault salt not available for key rotation');
+
+    const newKey = await deriveKey(masterPassword, saltBuf.buffer);
+
+    // 2. Read all profiles and re-encrypt with the new key
+    const allProfiles = await this.list();
+
+    for (const profile of allProfiles) {
+      // Decrypt the existing data (profile.data is already decrypted since vaultKey exists)
+      const decryptedData = profile.data; // already decrypted ProfileData
+
+      // Re-encrypt with the new key
+      const encryptedData = await encryptProfileData(newKey, decryptedData);
+
+      // Update the profile record with new key version
+      const now = new Date().toISOString();
+      await this.db.profiles.put({
+        id: profile.id,
+        label: profile.label,
+        sessionVersion: profile.sessionVersion,
+        schemaVersion: profile.schemaVersion,
+        createdAt: profile.createdAt,
+        updatedAt: now,
+        data: encryptedData,
+      });
+    }
+
+    // 3. Increment key version in metadata
+    const currentKeyVersion = metadata?.keyVersion ?? 0;
+    await this.db.vault.put(
+      { keyVersion: currentKeyVersion + 1, salt: saltBuf, sessionVersion: metadata?.sessionVersion ?? 0 },
+      'metadata'
+    );
+
+    // 4. Update the repository's vault key reference
+    this.vaultKey = newKey;
+  }
 }

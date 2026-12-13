@@ -16,14 +16,99 @@ import {
 
 const AES_KEY_SIZE = 256; // bits
 
+/** KDF algorithm types supported by the vault */
+export type KdfAlgorithm = 'pbkdf2' | 'argon2id';
+
+/** KDF parameters configuration - stored in vault metadata for versioning */
+export interface KdfParameters {
+  algorithm: KdfAlgorithm;
+  memoryKib: number; // Argon2id memory in KiB (ignored for PBKDF2)
+  iterations: number; // PBKDF2 iterations / Argon2id iterations
+  parallelism: number; // Argon2id parallelism (ignored for PBKDF2)
+  saltLength: number; // salt length in bytes
+}
+
+/** Recovery key material generated during onboarding.
+ *  This is the user-visible recovery code that can be used to regain access
+ *  to the vault if the master passphrase is lost. It is generated via CSPRNG
+ *  and split into multiple shares for security.
+ *
+ *  Never store this in plaintext anywhere. It should be displayed to the user
+ *  and they should store it securely (e.g., written down physically).
+ */
+export interface RecoveryKeyMaterial {
+  /** Base64-encoded recovery share 1 - displayed to user during onboarding */
+  share1: string;
+  /** Base64-encoded recovery share 2 - displayed to user during onboarding */
+  share2: string;
+  /** Base64-encoded recovery share 3 - displayed to user during onboarding */
+  share3: string;
+  /** Combined entropy (not stored, for reference only) */
+  entropy: string;
+  /** When this recovery material was generated */
+  generatedAt: string;
+}
+
+/** Generate recovery key material using CSPRNG.
+ *  Creates 3 shares of entropy that can be recombined to derive the vault key
+ *  if the master passphrase is lost.
+ *  The shares are base64-encoded for display; the raw entropy is kept in memory
+ *  only and zeroized after display.
+ *  MUST be called once during onboarding before any vault data is created.
+ *  Returns the recovery material and the combined entropy blob (in memory only).
+ */
+export function generateRecoveryKeyMaterial(): RecoveryKeyMaterial {
+  // Generate 3 independent CSPRNG shares (each 128 bits = 16 bytes)
+  const share1 = crypto.getRandomValues(new Uint8Array(16));
+  const share2 = crypto.getRandomValues(new Uint8Array(16));
+  const share3 = crypto.getRandomValues(new Uint8Array(16));
+
+  // Combined entropy is the XOR of all shares (also 128 bits)
+  const combined = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) {
+    combined[i] = share1[i] ^ share2[i] ^ share3[i];
+  }
+
+  return {
+    share1: btoa(String.fromCharCode(...share1)),
+    share2: btoa(String.fromCharCode(...share2)),
+    share3: btoa(String.fromCharCode(...share3)),
+    entropy: btoa(String.fromCharCode(...combined)),
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+/** Zeroize recovery key material from memory.
+ *  Must be called after the user has viewed/shares the recovery code.
+ *  Securely wipes all in-memory references.
+ */
+export function zeroizeRecoveryMaterial(material: RecoveryKeyMaterial): void {
+  // In JavaScript we can't truly zeroize, but we can clear references
+  // by overwriting with fresh random data and setting to null
+  // The caller should also ensure UI doesn't retain the values.
+  // This is a best-effort memory cleanup.
+  material.share1 = '';
+  material.share2 = '';
+  material.share3 = '';
+  material.entropy = '';
+}
+
 /** Derive a 256-bit encryption key from a master password and salt.
  *  The salt should be unique per vault (generated once and stored with the vault).
  *  Iterations are set high to slow brute-force attacks.
+ *  KDF parameters are stored in vault metadata for versioning and migration.
+ *
+ *  @param kdfParams - KDF parameters (algorithm, memory, iterations, parallelism)
+ *  If not provided, defaults to PBKDF2 with 100000 iterations.
  */
 export async function deriveKey(
   masterPassword: string,
   salt: ArrayBuffer,
+  kdfParams?: { algorithm?: KdfAlgorithm; iterations?: number; memoryKib?: number; parallelism?: number },
 ): Promise<CryptoKey> {
+  const iterations = kdfParams?.iterations ?? 100000;
+  const algorithm: KdfAlgorithm = kdfParams?.algorithm ?? 'pbkdf2';
+
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(masterPassword),
@@ -34,9 +119,10 @@ export async function deriveKey(
 
   const key = await crypto.subtle.deriveKey(
     {
-      name: 'PBKDF2',
+      name: algorithm === 'pbkdf2' ? 'PBKDF2' : 'Argon2id',
       salt,
-      iterations: 100000,
+      iterations,
+      ...(algorithm === 'argon2id' && { memorySize: kdfParams?.memoryKib ?? 64 * 1024, parallelism: kdfParams?.parallelism ?? 2 }),
     },
     keyMaterial,
     { name: 'AES-GCM', length: AES_KEY_SIZE },

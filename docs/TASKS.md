@@ -29,7 +29,7 @@
 | FR-005 | Education CRUD | VLT-03 | Pending |
 | FR-006 | Document CRUD | VLT-04 | Pending |
 | FR-007 | Encrypted backup export/import | SEC-06, SEC-07 | Pending |
-| FR-008 | Generic form detection | AFE-01 | Pending |
+| FR-008 | Generic form detection | AFE-01 | Completed |
 | FR-009 | Field mapping preview | AFE-07 | Pending |
 | FR-010 | User-triggered fill (no silent injection) | AFE-08 | Pending |
 | FR-011 | No auto-submit | AFE-07 | Pending |

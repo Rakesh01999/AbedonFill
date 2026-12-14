@@ -7,7 +7,7 @@
  *  Recovery key flow: if master passphrase is lost, recovery shares can restore vault access.
  *  @see docs/PRD.md §5.3, §9.4, §12.3
  */
-import { ProfileRecord, ProfileData } from '@/core/vault/canonical-schema';
+import { ProfileRecord, ProfileData, EducationRecord, ExperienceRecord, DocumentRecord } from '@/core/vault/canonical-schema';
 import { getVaultDatabase, isValidProfile } from '@/core/database/dexie';
 import {
   deriveKey,
@@ -411,6 +411,178 @@ export class ProfilesRepository {
   /** Unlock the vault session with a master passphrase. */
   async unlockSession(masterPassword: string): Promise<void> {
     await this.unlock(masterPassword);
+  }
+
+  /** Export a profile as decrypted JSON for backup/transfer.
+   *  The returned JSON contains human-readable (decrypted) profile data.
+   *  Does NOT include the vault key or passphrase.
+   */
+  async exportProfileJson(id: string): Promise<string> {
+    const profile = await this.read(id);
+    const decrypted = profile.data;
+    return JSON.stringify({
+      id: profile.id,
+      label: profile.label,
+      createdAt: profile.createdAt,
+      updatedAt: profile.updatedAt,
+      schemaVersion: profile.schemaVersion,
+      data: {
+        personal: {
+          fullName: decrypted.personal?.fullName,
+          nameBn: decrypted.personal?.nameBn,
+          nameEn: decrypted.personal?.nameEn,
+          email: decrypted.personal?.email,
+          phone: decrypted.personal?.phone,
+        },
+        identity: {
+          nid: decrypted.identity?.nid,
+          dateOfBirth: decrypted.identity?.dateOfBirth,
+          gender: decrypted.identity?.gender,
+          nationality: decrypted.identity?.nationality,
+        },
+        address: {
+          presentAddress: decrypted.address?.presentAddress
+            ? {
+                line1: decrypted.address.presentAddress.line1,
+                division: decrypted.address.presentAddress.division,
+                district: decrypted.address.presentAddress.district,
+                upazila: decrypted.address.presentAddress.upazila,
+                postcode: decrypted.address.presentAddress.postcode,
+              }
+            : undefined,
+          permanentAddress: decrypted.address?.permanentAddress
+            ? {
+                line1: decrypted.address.permanentAddress.line1,
+                division: decrypted.address.permanentAddress.division,
+                district: decrypted.address.permanentAddress.district,
+                upazila: decrypted.address.permanentAddress.upazila,
+                postcode: decrypted.address.permanentAddress.postcode,
+              }
+            : undefined,
+        },
+        education: decrypted.education.map((edu: EducationRecord) => ({
+          exam: edu.exam,
+          result: edu.result,
+          year: edu.year,
+          roll: edu.roll,
+          registration: edu.registration,
+          organization: edu.organization,
+          title: edu.title,
+          from: edu.from,
+          to: edu.to,
+          responsibilities: edu.responsibilities,
+          reference: edu.reference,
+        })),
+        experience: decrypted.experience.map((exp: ExperienceRecord) => ({
+          title: exp.title,
+          company: exp.company,
+          from: exp.from,
+          to: exp.to,
+          responsibilities: exp.responsibilities,
+          reference: exp.reference,
+        })),
+        skills: decrypted.skills,
+        documents: decrypted.documents.map((doc: DocumentRecord) => ({
+          name: doc.name,
+          type: doc.type,
+          issueYear: doc.issueYear,
+          issuePlace: doc.issuePlace,
+        })),
+        customFields: decrypted.customFields,
+      },
+    }, null, 2);
+  }
+
+  /** Import a profile from decrypted JSON data.
+   *  The JSON must have been produced by exportProfileJson() or have the same schema.
+   *  The profile will be encrypted at rest using the current vault key.
+   *  Throws if the vault is locked or the JSON format is invalid.
+   */
+  async importProfileJson(jsonStr: string): Promise<string> {
+    const parsed = JSON.parse(jsonStr);
+
+    // Validate required fields
+    if (!parsed.id || !parsed.label || !parsed.data) {
+      throw new Error('Invalid profile JSON: missing required fields');
+    }
+
+    // Reconstruct the profile data structure
+    const rawData: ProfileData = {
+      personal: {
+        fullName: parsed.data.personal?.fullName,
+        nameBn: parsed.data.personal?.nameBn,
+        nameEn: parsed.data.personal?.nameEn,
+        email: parsed.data.personal?.email,
+        phone: parsed.data.personal?.phone,
+      },
+      identity: {
+        nid: parsed.data.identity?.nid,
+        dateOfBirth: parsed.data.identity?.dateOfBirth,
+        gender: parsed.data.identity?.gender,
+        nationality: parsed.data.identity?.nationality,
+      },
+      address: {
+        presentAddress: parsed.data.address?.presentAddress
+          ? {
+              line1: parsed.data.address.presentAddress.line1 || '',
+              division: parsed.data.address.presentAddress.division || '',
+              district: parsed.data.address.presentAddress.district || '',
+              upazila: parsed.data.address.presentAddress.upazila || '',
+              postcode: parsed.data.address.presentAddress.postcode || '',
+            }
+          : { line1: '', division: '', district: '', upazila: '', postcode: '' },
+        permanentAddress: parsed.data.address?.permanentAddress
+          ? {
+              line1: parsed.data.address.permanentAddress.line1 || '',
+              division: parsed.data.address.permanentAddress.division || '',
+              district: parsed.data.address.permanentAddress.district || '',
+              upazila: parsed.data.address.permanentAddress.upazila || '',
+              postcode: parsed.data.address.permanentAddress.postcode || '',
+            }
+          : { line1: '', division: '', district: '', upazila: '', postcode: '' },
+      },
+      education: (parsed.data.education || []).map((edu: any) => ({
+        exam: edu.exam,
+        result: edu.result,
+        year: edu.year,
+        roll: edu.roll,
+        registration: edu.registration,
+        organization: edu.organization,
+        title: edu.title,
+        from: edu.from || '',
+        to: edu.to || '',
+        responsibilities: edu.responsibilities || '',
+        reference: edu.reference || '',
+      })),
+      experience: (parsed.data.experience || []).map((exp: any) => ({
+        title: exp.title,
+        company: exp.company,
+        from: exp.from || '',
+        to: exp.to || '',
+        responsibilities: exp.responsibilities || '',
+        reference: exp.reference || '',
+      })),
+      skills: parsed.data.skills || [],
+      documents: (parsed.data.documents || []).map((doc: any) => ({
+        name: doc.name || 'Document',
+        type: doc.type || 'OTHER',
+        issueYear: doc.issueYear,
+        issuePlace: doc.issuePlace,
+        encryptedBlob: '',
+        iv: '',
+        salt: '',
+      })),
+      customFields: parsed.data.customFields || {},
+    };
+
+    // Validate the constructed profile
+    if (!isValidProfile(rawData)) {
+      throw new Error('Invalid profile JSON data');
+    }
+
+    // Create the profile (this will encrypt the data)
+    const id = await this.create(parsed.label, rawData);
+    return id;
   }
 
   /** Rotate the vault key by re-deriving from the same passphrase

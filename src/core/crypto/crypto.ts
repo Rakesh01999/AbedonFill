@@ -122,6 +122,7 @@ export async function deriveKey(
       name: algorithm === 'pbkdf2' ? 'PBKDF2' : 'Argon2id',
       salt,
       iterations,
+      ...(algorithm === 'pbkdf2' && { hash: 'SHA-256' }),
       ...(algorithm === 'argon2id' && { memorySize: kdfParams?.memoryKib ?? 64 * 1024, parallelism: kdfParams?.parallelism ?? 2 }),
     },
     keyMaterial,

@@ -92,7 +92,22 @@ export class ProfilesRepository {
     if (!saltBuf) throw new Error('Vault salt not available');
 
     // Derive key from passphrase and existing vault salt
-    this.vaultKey = await deriveKey(masterPassword, saltBuf.buffer);
+    // Normalize salt to ArrayBuffer using the same logic as getVaultSalt()
+    let saltArrayBuffer: ArrayBuffer;
+    if (saltBuf instanceof ArrayBuffer) {
+      saltArrayBuffer = saltBuf;
+    } else if (saltBuf instanceof Uint8Array) {
+      // Uint8Array stored directly (original creation format)
+      saltArrayBuffer = saltBuf.buffer.slice(0) as ArrayBuffer;
+    } else {
+      // Base64-encoded salt string
+      try {
+        saltArrayBuffer = Uint8Array.from(atob(saltBuf), (c) => c.charCodeAt(0)).buffer;
+      } catch (e) {
+        throw new WrongPassphraseError('Invalid vault salt encoding');
+      }
+    }
+    this.vaultKey = await deriveKey(masterPassword, saltArrayBuffer);
 
     // ---- Passphrase verification using persistent AES-GCM authenticated verifier ----
     // The verifier is a small authenticated blob stored in vault metadata.
@@ -181,6 +196,9 @@ export class ProfilesRepository {
     if (metadata.salt instanceof ArrayBuffer) {
       return new Uint8Array(metadata.salt);
     }
+    if (metadata.salt instanceof Uint8Array) {
+      return metadata.salt;
+    }
     // Base64-encoded salt string
     return Uint8Array.from(atob(metadata.salt), (c) => c.charCodeAt(0));
   }
@@ -193,6 +211,20 @@ export class ProfilesRepository {
   /** Get the current lock state. */
   getLockState(): VaultLockState {
     return this.lockState;
+  }
+
+  /** Get the vault initialization state from persisted metadata.
+   *  Returns 'not-initialized' if no vault exists, or 'initialized' if
+   *  metadata (salt, verifier) has been stored. This does NOT reflect
+   *  the runtime lock state — that is determined by the presence of
+   *  a valid vaultKey in memory after passphrase verification.
+   */
+  async getInitState(): Promise<'not-initialized' | 'initialized'> {
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata) return 'not-initialized';
+    if (!metadata.salt) return 'initialized';
+    // Salt + verifier exists → vault is initialized
+    return 'initialized';
   }
 
   /** Unlock the vault with a master passphrase.

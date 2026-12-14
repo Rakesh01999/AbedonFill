@@ -18,6 +18,7 @@ import {
   generateRecoveryKeyMaterial,
   zeroizeRecoveryMaterial,
 } from '@/core/crypto/crypto';
+import { WrongPassphraseError } from '@/core/errors';
 
 
 /** Vault lock state */
@@ -59,20 +60,46 @@ export class ProfilesRepository {
   /** Derive and set the vault key from the master passphrase.
    *  The salt is retrieved from vault metadata (stored on first profile creation).
    *  Must be called before CRUD ops. Throws if the passphrase is wrong.
+   *  On re-initialization (vault already exists), verifies the passphrase by
+   *  attempting to decrypt existing encrypted profile data via AES-GCM.
+   *  Failed authentication resets lockState to 'locked' and clears vaultKey.
    */
   async initialize(masterPassword: string): Promise<void> {
     const db = getVaultDatabase();
     const metadata = await db.vault.get('metadata');
     if (!metadata || !metadata.salt) {
-      // Generate a salt for key derivation
+      // First run - vault not yet initialized; generate salt and accept any passphrase
+      // since there is no existing encrypted data to protect yet.
       const salt = crypto.getRandomValues(new Uint8Array(16));
-      await db.vault.put({ salt, sessionVersion: 0 }, 'metadata');
+      await db.vault.put({ id: 'metadata', salt, sessionVersion: 0 }, 'metadata');
+      this.vaultKey = await deriveKey(masterPassword, salt.buffer);
+      this.lockState = 'unlocked';
+      return;
     }
     const metadata2 = await getVaultDatabase().vault.get('metadata');
     const saltBuf = metadata2?.salt;
     if (!saltBuf) throw new Error('Vault salt not available');
+
+    // Derive key from passphrase and existing vault salt
     this.vaultKey = await deriveKey(masterPassword, saltBuf.buffer);
-    this.lockState = 'unlocked';
+
+    // ---- Passphrase verification via authenticated decryption ----
+    // Attempt to read existing profiles; AES-GCM decryption will fail
+    // if the derived key (from a wrong passphrase) does not match the
+    // authentication tag of the stored ciphertext.
+    try {
+      await this.list();
+      // Decryption of all profiles succeeded → passphrase is correct
+      this.lockState = 'unlocked';
+    } catch (e: any) {
+      // Passphrase verification failed – do not overwrite existing salt/metadata
+      this.vaultKey = null;
+      this.lockState = 'locked';
+      if (e.name === 'WrongPassphraseError') {
+        throw e;
+      }
+      throw new WrongPassphraseError('Incorrect master passphrase');
+    }
   }
 
   /** Get the vault salt stored in metadata. */
@@ -358,7 +385,7 @@ export class ProfilesRepository {
     // 3. Increment key version in metadata
     const currentKeyVersion = metadata?.keyVersion ?? 0;
     await this.db.vault.put(
-      { keyVersion: currentKeyVersion + 1, salt: saltBuf, sessionVersion: metadata?.sessionVersion ?? 0 },
+      { id: 'metadata', keyVersion: currentKeyVersion + 1, salt: saltBuf, sessionVersion: metadata?.sessionVersion ?? 0 },
       'metadata'
     );
 

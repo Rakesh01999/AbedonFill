@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import ReactDOM from 'react-dom/client';
+import { ProfilesRepository } from '@/core/repositories/profiles';
+import { WrongPassphraseError } from '@/core/errors';
 
 const Options = () => {
   const [language, setLanguage] = useState<'bangla' | 'english'>('english');
@@ -11,10 +13,44 @@ const Options = () => {
   const [showRecoveryKey, setShowRecoveryKey] = useState(false);
   const [recoveryShares, setRecoveryShares] = useState<{ share1: string; share2: string; share3: string } | null>(null);
 
-  // Load vault state
-  useEffect(() => {
-    setVaultUnlocked(masterPassword.length > 0);
-  }, [masterPassword]);
+  // Authentication state
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const repo = new ProfilesRepository();
+
+  // Remove fake useEffect that unlocked vault on password length alone.
+  // Authentication happens only through explicit Unlock button action.
+
+  const handleUnlock = async () => {
+    const pw = masterPassword.trim();
+    if (!pw) {
+      setAuthError('Please enter a master passphrase');
+      return;
+    }
+    setIsAuthenticating(true);
+    setAuthError(null);
+    try {
+      await repo.unlock(pw);
+      setVaultUnlocked(true);
+      setAuthError(null);
+    } catch (e: any) {
+      if (e instanceof WrongPassphraseError) {
+        setAuthError('Incorrect master passphrase. Please try again.');
+      } else {
+        setAuthError(e.message || 'Authentication failed');
+      }
+      // vaultUnlocked stays false; vault remains locked
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleLock = async () => {
+    await repo.lock();
+    setVaultUnlocked(false);
+    setMasterPassword('');
+    setAuthError(null);
+  };
 
   const handleCreateBackup = async () => {
     if (!vaultUnlocked) {
@@ -110,7 +146,7 @@ const Options = () => {
         {vaultUnlocked ? (
           <>
             <p>Vault is unlocked</p>
-            <button onClick={() => setMasterPassword('')}>Lock Vault</button>
+            <button onClick={handleLock}>Lock Vault</button>
           </>
         ) : (
           <>
@@ -121,7 +157,15 @@ const Options = () => {
               value={masterPassword}
               onChange={(e) => setMasterPassword(e.target.value)}
             />
-            <button onClick={() => setVaultUnlocked(true)}>Unlock Vault</button>
+            <button
+              onClick={handleUnlock}
+              disabled={isAuthenticating}
+            >
+              {isAuthenticating ? 'Unlocking...' : 'Unlock Vault'}
+            </button>
+            {authError && (
+              <p style={{ color: 'red', marginTop: '8' }}>{authError}</p>
+            )}
           </>
         )}
       </section>

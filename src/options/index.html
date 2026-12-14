@@ -1,8 +1,307 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <title>AbedonFill - Options</title>
+    <style>
+      :root {
+        --abg: #ffffff;
+        --afg: #1e293b;
+        --amuted: #64748b;
+        --aprimary: #1d4ed8;
+        --acard: #f8fafc;
+        --aborder: #e2e8f0;
+        --adestructive: #dc2626;
+        --asuccess: #059669;
+      }
+
+      [data-theme="dark"] {
+        --abg: #0f172a;
+        --afg: #f8fafc;
+        --amuted: #94a3b8;
+        --aprimary: #3b82f6;
+        --acard: #1e293b;
+        --aborder: #334155;
+        --adestructive: #f87171;
+        --asuccess: #10b981;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        background: var(--abg);
+        color: var(--afg);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      .options-page {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 1.5rem 1rem;
+      }
+
+      h1 {
+        font-size: 1.875rem;
+        font-weight: 700;
+        margin-bottom: 0.25rem;
+      }
+
+      .options__brand {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 1.5rem;
+      }
+
+      .options__logo {
+        width: 28px;
+        height: 28px;
+        stroke: var(--aprimary);
+      }
+
+      .options__title {
+        font-size: 1.25rem;
+        font-weight: 700;
+      }
+
+      .options__subtitle {
+        color: var(--amuted);
+        font-size: 0.875rem;
+      }
+
+      h2 {
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--aprimary);
+        margin-bottom: 0.5rem;
+        padding-bottom: 0.25rem;
+        border-bottom: 2px solid var(--aprimary);
+      }
+
+      .section {
+        margin-bottom: 1.5rem;
+      }
+
+      .vault-status {
+        background: var(--acard);
+        border: 1px solid var(--aborder);
+        border-radius: 10px;
+        padding: 0.75rem 1rem;
+        margin-bottom: 1rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.875rem;
+      }
+
+      .vault-status.unlocked .vault-status__icon {
+        color: var(--aprimary);
+      }
+
+      .vault-status__icon {
+        width: 18px;
+        height: 18px;
+        stroke-currentColor;
+        flex-shrink: 0;
+      }
+
+      /* Target SVG inside vault-status card */
+      .vault-status svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+      }
+
+      .vault-status__info {
+        flex: 1;
+      }
+
+      .vault-status__title {
+        font-size: 0.875rem;
+        font-weight: 600;
+        margin: 0 0 0.125rem;
+      }
+
+      .vault-status__description {
+        color: var(--amuted);
+        font-size: 0.75rem;
+        margin: 0;
+      }
+
+      .tab-nav {
+        display: flex;
+        gap: 0.25rem;
+        margin-bottom: 1rem;
+        background: var(--acard);
+        border-radius: 8px;
+        padding: 0.125rem;
+      }
+
+      .tab-nav-btn {
+        flex: 1;
+        padding: 0.5rem 0.75rem;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--amuted);
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .tab-nav-btn.active {
+        color: var(--aprimary);
+        background: rgba(29, 78, 216, 0.1);
+      }
+
+      .tab-nav-btn:hover:not(.active) {
+        color: var(--afg);
+      }
+
+      .form-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0.75rem;
+        margin-bottom: 0.75rem;
+      }
+
+      @media (max-width: 640px) {
+        .form-row {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .form-row .field {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .form-row .field label {
+        font-size: 0.75rem;
+        color: var(--amuted);
+        margin-bottom: 0.125rem;
+        font-weight: 500;
+      }
+
+      .form-row .field input {
+        padding: 0.625rem 0.75rem;
+        background: var(--abg);
+        border: 1px solid var(--aborder);
+        border-radius: 6px;
+        color: var(--afg);
+        font-size: 0.875rem;
+        transition: border-color 0.15s ease;
+        overflow-wrap: break-word;
+      }
+
+      .form-row .field input:focus {
+        outline: none;
+        border-color: var(--aprimary);
+      }
+
+.language-selector .form-row .field input {
+        padding: 0.625rem 0.75rem;
+        width: 100%;
+        background: var(--abg);
+        border: 1px solid var(--aborder);
+        border-radius: 6px;
+        color: var(--afg);
+        font-size: 0.875rem;
+        transition: border-color 0.15s ease;
+        overflow-wrap: break-word;
+      }
+
+      .language-selector .form-row .field input:focus {
+        outline: none;
+        border-color: var(--aprimary);
+      }
+
+      .button-group {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.5rem;
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        padding: 0.5rem 0.875rem;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        border: none;
+        font-family: inherit;
+      }
+
+      .btn-primary {
+        background: var(--aprimary);
+        color: white;
+      }
+
+      .btn-primary:hover {
+        opacity: 0.9;
+      }
+
+      .btn-secondary {
+        background: var(--acard);
+        color: var(--afg);
+        border: 1px solid var(--aborder);
+      }
+
+      .btn-secondary:hover {
+        opacity: 0.9;
+      }
+
+      .btn-danger {
+        background: rgba(220, 38, 38, 0.1);
+        color: var(--adestructive);
+        border: 1px solid var(--adestructive);
+      }
+
+      .btn-danger:hover {
+        background: var(--adestructive);
+        color: white;
+      }
+
+      .profile-count {
+        background: var(--muted)/10;
+        padding: 0.375rem 0.5rem;
+        border-radius: 4px;
+        margin-top: 0.25rem;
+        font-size: 0.75rem;
+      }
+
+      .footer {
+        margin-top: 1.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--aborder);
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+
+      .footer a {
+        color: var(--aprimary);
+        text-decoration: underline;
+      }
+
+      .footer a:hover {
+        text-decoration: none;
+      }
+
+      /* Recovery tab specific */
+      .recovery-phrase code {
+        font-family: 'JetBrains Mono', 'Fira Mono', 'Source Code Pro', monospace;
+        font-size: 0.8rem;
+        letter-spacing: 0.2em;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

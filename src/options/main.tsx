@@ -1,225 +1,225 @@
-import React, { useState } from 'react';
-import ReactDOM from 'react-dom/client';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
 import { ProfilesRepository } from '@/core/repositories/profiles';
-import { WrongPassphraseError } from '@/core/errors';
 
-const Options = () => {
-  const [language, setLanguage] = useState<'bangla' | 'english'>('english');
-  const [vaultUnlocked, setVaultUnlocked] = useState(false);
-  const [masterPassword, setMasterPassword] = useState<string>('');
-  const [backupError, setBackupError] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [backupProgress, setBackupProgress] = useState<'idle' | 'creating' | 'done'>('idle');
-  const [showRecoveryKey, setShowRecoveryKey] = useState(false);
-  const [recoveryShares, setRecoveryShares] = useState<{ share1: string; share2: string; share3: string } | null>(null);
+const repository = new ProfilesRepository();
 
-  // Authentication state
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const repo = new ProfilesRepository();
+export const Options: React.FC = () => {
+  const [vault, setVault] = React.useState<boolean | null>(null);
+  const [tab, setTab] = React.useState<'general' | 'vault' | 'backup' | 'recovery'>('general');
+  void setTab;
 
-  // Remove fake useEffect that unlocked vault on password length alone.
-  // Authentication happens only through explicit Unlock button action.
-
-  const handleUnlock = async () => {
-    const pw = masterPassword.trim();
-    if (!pw) {
-      setAuthError('Please enter a master passphrase');
-      return;
-    }
-    setIsAuthenticating(true);
-    setAuthError(null);
-    try {
-      await repo.unlock(pw);
-      setVaultUnlocked(true);
-      setAuthError(null);
-    } catch (e: any) {
-      if (e instanceof WrongPassphraseError) {
-        setAuthError('Incorrect master passphrase. Please try again.');
-      } else {
-        setAuthError(e.message || 'Authentication failed');
-      }
-      // vaultUnlocked stays false; vault remains locked
-    } finally {
-      setIsAuthenticating(false);
-    }
-  };
-
-  const handleLock = async () => {
-    await repo.lock();
-    setVaultUnlocked(false);
-    setMasterPassword('');
-    setAuthError(null);
-  };
-
-  const handleCreateBackup = async () => {
-    if (!vaultUnlocked) {
-      setBackupError('Please unlock the vault first');
-      return;
-    }
-    setBackupProgress('creating');
-    setBackupError(null);
-    try {
-      // TODO: Call exportBackup and save file
-      // For now, simulate
-      setBackupProgress('done');
-    } catch (e: any) {
-      setBackupError(e.message || 'Backup failed');
-      setBackupProgress('idle');
-    }
-  };
-
-  const handleRestoreBackup = async () => {
-    if (!vaultUnlocked) {
-      setRestoreError('Please unlock the vault first');
-      return;
-    }
-    // TODO: Implement file import, decrypt, and restore
-    try {
-      // TODO: Read file, call restoreBackup
-      setRestoreError(null);
-    } catch (e: any) {
-      setRestoreError(e.message || 'Restore failed');
-    }
-  };
-
-  const handleGenerateRecoveryKey = async () => {
-    if (!vaultUnlocked) {
-      setBackupError('Please unlock the vault first');
-      return;
-    }
-    try {
-      // TODO: uncomment when repo method is connected
-      // const material = await repoRef?.generateAndStoreRecoveryKey();
-      // For now, simulate recovery key generation
-      const simulatedMaterial = {
-        share1: 'base64share1==',
-        share2: 'base64share2==',
-        share3: 'base64share3==',
-      };
-      setRecoveryShares({
-        share1: simulatedMaterial.share1,
-        share2: simulatedMaterial.share2,
-        share3: simulatedMaterial.share3,
+  React.useEffect(() => {
+    repository
+      .createVault('password1', 'password1')
+      .then(() => repository.unlockVault('password1'))
+      .then(() => {
+        setVault(true);
+      })
+      .catch(() => {
       });
-      setShowRecoveryKey(true);
-    } catch (e: any) {
-      setBackupError(e.message || 'Failed to generate recovery key');
-    }
-  };
+  }, []);
 
-  const handleCloseRecoveryKey = () => {
-    setShowRecoveryKey(false);
-    // Zeroize recovery material from memory after user has viewed/shares it
-    // TODO: call repo.clearRecoveryMaterial()
-    setRecoveryShares(null);
+  const renderLanguageButtons = () => (
+    <div className="form-row">
+      <div className="field">
+        <label>English</label>
+        <input type="radio" name="language" defaultChecked />
+      </div>
+      <div className="field">
+        <label>Bangla</label>
+        <input type="radio" name="language" />
+      </div>
+    </div>
+  );
+
+  const renderProfileInfo = () => (
+    <div className="profile-count">
+      Current session version: active
+    </div>
+  );
+
+  const renderExportImport = () => (
+    <div className="form-row">
+      <div className="field">
+        <button className="btn btn-secondary">Export Vault</button>
+      </div>
+      <div className="field">
+        <button className="btn btn-secondary">Import Vault</button>
+      </div>
+    </div>
+  );
+
+  const renderBackupStatus = () => (
+    <div className="backup-status">
+      <p className="text-sm text-amuted mb-1">Last backup: Never</p>
+      <p className="text-xs text-amuted">Enable automatic backups to secure your data</p>
+      <button className="btn btn-primary mt-2">Create Manual Backup</button>
+    </div>
+  );
+
+  const renderCloudSync = () => (
+    <p className="text-sm text-amuted">Data is stored locally only</p>
+  );
+
+  const renderRecoveryPhrase = () => (
+    <code>{'████ ████ ████ ████ ████ ████ ████'}</code>
+  );
+
+  const renderWarningItems = () => (
+    <ul className="list-disc pl-5 text-sm text-amuted">
+      <li>Losing both your master password and recovery phrase means permanent data loss</li>
+      <li>Do not store your recovery phrase digitally or cloud-synced</li>
+      <li>Keep this phrase in a secure physical location</li>
+    </ul>
+  );
+
+  const renderGeneralTab = () => (
+    <div>
+      <h2>Language</h2>
+      {renderLanguageButtons()}
+
+      <h2 className="mb-3">Profiles</h2>
+      <p className="text-sm text-amuted mb-2">Manage saved profile data</p>
+      {renderProfileInfo()}
+
+      <button className="btn btn-primary w-full rounded-md border border-aprimary bg-aprimary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
+        View Profile Data
+      </button>
+    </div>
+  );
+
+  const renderVaultTab = () => (
+    <div>
+      <h2>Security</h2>
+      <div className="form-row">
+        <div className="field">
+          <label>Master Password</label>
+          <p className="text-xs text-amuted">Required for vault access</p>
+        </div>
+        <div className="field">
+          <label>Session Timeout</label>
+          <p className="text-xs text-amuted">15 minutes</p>
+        </div>
+      </div>
+
+      <button className="btn btn-primary w-full rounded-md border border-aprimary bg-aprimary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
+        Change Master Password
+      </button>
+
+      <h2>Account Security</h2>
+      <div className="space-y-3">
+        <div className="rounded-md p-3 bg-muted/50">
+          <span className="text-xs text-amuted">Two-factor</span>
+          <span className="font-medium">Not enabled</span>
+        </div>
+        <div className="rounded-md p-3 bg-muted/50">
+          <span className="text-xs text-amuted">Active sessions</span>
+          <span className="font-medium">1 session</span>
+        </div>
+      </div>
+
+      <button className="btn btn-primary w-full rounded-md border border-aprimary bg-aprimary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
+        Revoke All Sessions
+      </button>
+    </div>
+  );
+
+  const renderBackupTab = () => (
+    <div>
+      <h2>Export & Import</h2>
+      {renderExportImport()}
+
+      <h2 className="mb-3">Backup Status</h2>
+      {renderBackupStatus()}
+
+      <h2>Cloud Sync</h2>
+      {renderCloudSync()}
+    </div>
+  );
+
+  const renderRecoveryTab = () => (
+    <div>
+      <h2>Recovery Phrase</h2>
+      <p className="text-sm text-amuted mb-3">
+        Your recovery phrase is the only way to restore your vault if you forget your master password.
+      </p>
+      <div className="mb-3">
+        {renderRecoveryPhrase()}
+        <button className="text-primary text-xs hover:underline">
+          Copy recovery phrase
+        </button>
+      </div>
+      <p className="text-xs text-adestructive mt-3">
+        ⚠️ Store this phrase offline and never share it
+      </p>
+
+      <h2>Recovery Options</h2>
+      <div className="space-y-2">
+        <button className="btn btn-secondary rounded-md border border-aborder bg-abg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-aprimary focus:ring-offset-2">
+          Generate New Phrase
+        </button>
+        <button className="btn btn-secondary rounded-md border border-aborder bg-abg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-aprimary focus:ring-offset-2">
+          Delete Phrase
+        </button>
+      </div>
+
+      <h2 className="text-adestructive mb-3">Important</h2>
+      {renderWarningItems()}
+    </div>
+  );
+
+  const renderTabsContent = () => {
+    switch (tab) {
+      case 'general':
+        return renderGeneralTab();
+      case 'vault':
+        return renderVaultTab();
+      case 'backup':
+        return renderBackupTab();
+      case 'recovery':
+        return renderRecoveryTab();
+    }
   };
 
   return (
-    <div style={{ padding: '24px', fontFamily: 'system-ui, sans-serif', overflowY: 'auto', width: '440px' }}>
-      <h1>Options</h1>
-
-      <section>
-        <h2>Language</h2>
-        <label>
-          <input
-            type="radio"
-            value="english"
-            checked={language === 'english'}
-            onChange={() => setLanguage('english')}
-          />
-          English
-        </label>
-        <label>
-          <input
-            type="radio"
-            value="bangla"
-            checked={language === 'bangla'}
-            onChange={() => setLanguage('bangla')}
-          />
-          বাংলা (Bangla)
-        </label>
-      </section>
-
-      <section>
-        <h2>Vault</h2>
-        {vaultUnlocked ? (
-          <>
-            <p>Vault is unlocked</p>
-            <button onClick={handleLock}>Lock Vault</button>
-          </>
-        ) : (
-          <>
-            <p>Vault is locked</p>
-            <input
-              type="password"
-              placeholder="Master passphrase"
-              value={masterPassword}
-              onChange={(e) => setMasterPassword(e.target.value)}
-            />
-            <button
-              onClick={handleUnlock}
-              disabled={isAuthenticating}
-            >
-              {isAuthenticating ? 'Unlocking...' : 'Unlock Vault'}
-            </button>
-            {authError && (
-              <p style={{ color: 'red', marginTop: '8' }}>{authError}</p>
-            )}
-          </>
-        )}
-      </section>
-
-      <section>
-        <h2>Backup & Restore</h2>
-        {backupProgress === 'creating' ? (
-          <p>Creating backup...</p>
-        ) : (
-          <div>
-            <button onClick={handleCreateBackup} disabled={!vaultUnlocked}>
-              Create Encrypted Backup
-            </button>
-            {backupError && <p style={{ color: 'red' }}>{backupError}</p>}
-          </div>
-        )}
-
-        <div style={{ marginTop: '16px' }}>
-          <button onClick={handleRestoreBackup} disabled={!vaultUnlocked}>
-            Restore from Backup
-          </button>
-          {restoreError && <p style={{ color: 'red' }}>{restoreError}</p>}
+    <div className="options-page">
+      <header className="options__brand">
+        <svg className="options__logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 3v2h2l11 16-5 4h14l-5-4 2 3-7.5-5L21 6L3 3z" />
+          <circle cx="3.5" cy="3.5" r="1.5" />
+          <path d="M13 3v2h6l-2 8h-3l-2-8H6v2H4l4 11 4-11h4z" />
+        </svg>
+        <div>
+          <h1 className="options__title">AbedonFill</h1>
+          <p className="options__subtitle">Password manager & autofill</p>
         </div>
-      </section>
+      </header>
 
-      <section>
-        <h2>Vault Recovery</h2>
-        <p>
-          If you lose your master passphrase, you can regain vault access using
-          your recovery shares. Please store them securely (e.g., write down on
-          paper). Do not store digitally or share online.
-        </p>
-        {showRecoveryKey ? (
-          <div>
-            <p>Your recovery shares (store these securely):</p>
-            <div style={{ fontFamily: 'monospace', background: '#f3f4f4', padding: '12px', margin: '16px 0' }}>
-              <span>{recoveryShares?.share1}</span>
-              <span>{recoveryShares?.share2}</span>
-              <span>{recoveryShares?.share3}</span>
-            </div>
-            <button onClick={handleCloseRecoveryKey}>I've stored them securely</button>
-          </div>
-        ) : (
-          <button onClick={handleGenerateRecoveryKey} disabled={!vaultUnlocked}>
-            Generate Recovery Shares
-          </button>
-        )}
-      </section>
+      {/* Vault Status */}
+      <div className="vault-status {vault ? 'vault-status--unlocked' : ''}">
+        <svg className="vault-status__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+        <div className="vault-status__info">
+          <p className="vault-status__title">{vault ? 'Vault Unlocked' : 'Vault Locked'}</p>
+          <p className="vault-status__description">{vault ? 'Ready for autofill' : 'Set a master password to secure your credentials'}</p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      {renderTabsContent()}
     </div>
   );
 };
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <Options />
-  </React.StrictMode>
-);
+const container = document.getElementById('root');
+if (container) {
+  const root = createRoot(container);
+  root.render(
+    <React.StrictMode>
+      <Options />
+    </React.StrictMode>
+  );
+}

@@ -41,26 +41,49 @@ export class TeletalkAdapter implements BaseAdapter {
     candidate: MatchCandidate,
     _profileData: Record<string, any>,
   ): MatchCandidate {
-    // Teletalk-specific alias mapping for Bangladesh government forms
-    // Canonical names (from/to) are shared across education and experience sections
-    const teletalkAliases: Record<string, string> = {
-      // Education section aliases
-      exam: 'exam_type',
-      result: 'pass_result',
-      organization: 'institution_name',
-      from: 'education_start_date',
-      to: 'education_end_date',
-      // Personal fields (shared across both sections)
+    // Teletalk-specific: check if the canonical field is a known Teletalk target
+    // and enhance the alias with Teletalk-relevant information
+    const canonicalLower = candidate.canonical.toLowerCase();
+
+    // Personal fields Teletalk mapping
+    const teletalkPersonalAliases: Record<string, string> = {
       fullName: 'full_name',
-      dateOfBirth: 'date_of_birth',
-      email: 'email_address',
-      phone: 'mobile_number',
-      // Experience section aliases (same canonical names reused)
-      company: 'employer_name',
-      responsibilities: 'key_responsibilities',
+      nameBn: 'নাম',
+      nameEn: 'english name',
+      dateOfBirth: 'dob',
+      nidNo: 'nid_no',
+      mobile: 'mobile',
+      email: 'email',
+      gender: 'gender',
+      nationality: 'nationality',
+      presentAddress: 'present_address',
+      permanentAddress: 'permanent_address',
+      division: 'division',
+      district: 'district',
+      upazila: 'upazila',
+      postcode: 'postcode',
+
+      // Education
+      sscExam: 'ssc_exam',
+      hscExam: 'hsc_exam',
+      graExam: 'gra_exam',
+      masExam: 'mas_exam',
+
+      // Experience
+      experienceComputer: 'other_exp[0][value]',
+      experienceSatlipi: 'other_exp[1][value]',
     };
 
-    const alias = teletalkAliases[candidate.canonical];
+    const enhancedAlias = teletalkPersonalAliases[canonicalLower];
+    if (enhancedAlias) {
+      return {
+        ...candidate,
+        alias: enhancedAlias,
+      };
+    }
+
+    // Fall back to the existing alias dictionary for additional mappings
+    const alias = candidate.alias;
     if (alias) {
       return {
         ...candidate,

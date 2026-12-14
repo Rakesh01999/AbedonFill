@@ -9,17 +9,16 @@ describe('Debug vault init', () => {
     await db.vault.clear();
   });
 
-  it('should initialize with correct passphrase - simple', async () => {
+  it('should create vault with passphrase and unlock', async () => {
     const repo = new ProfilesRepository();
-    await repo.initialize('test-password');
+    await repo.createVault('test-password', 'test-password');
+    await repo.unlockVault('test-password');
     expect(repo.isUnlocked()).toBe(true);
   });
 
-  it('should create and read profile', async () => {
+  it('should fail to unlock with wrong passphrase', async () => {
     const repo = new ProfilesRepository();
-    await repo.initialize('test-password');
-    const id = await repo.create('Test', { personal: { fullName: 'Test' } });
-    const profile = await repo.read(id);
-    expect(profile.data.personal.fullName).toBe('Test');
+    await repo.createVault('test-password', 'test-password');
+    await repo.lock();
+    await expect(repo.unlockVault('wrong-password')).rejects.toThrow();
   });
-});

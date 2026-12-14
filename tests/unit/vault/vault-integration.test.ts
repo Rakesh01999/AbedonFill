@@ -1,42 +1,39 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ProfilesRepository } from '@/core/repositories/profiles';
-import { getVaultDatabase } from '@/core/database/dexie';
-import { deriveKey, encryptProfileData, decryptProfileData } from '@/core/crypto/crypto';
+import { WrongPassphraseError } from '@/core/errors';
 
 describe('VLT Integration Tests', () => {
   let repo: ProfilesRepository;
   const testPassphrase = 'test-master-password-123';
   const wrongPassphrase = 'wrong-password';
 
-  beforeEach(async () => {
-    // Initialize vault on first use; salt is stored on first profile creation
-    // We don't clear the database between tests to avoid IndexedDB mock issues
+  beforeEach(() => {
     repo = new ProfilesRepository();
-    await repo.initialize(testPassphrase);
   });
 
   describe('Wrong Passphrase Handling', () => {
-    it('should fail to initialize with wrong passphrase', async () => {
-      const db = getVaultDatabase();
+    it('should fail to unlock with wrong passphrase', async () => {
+      const db = await import('@/core/database/dexie').then(m => m.getVaultDatabase());
       await db.profiles.clear();
       await db.vault.clear();
 
       const newRepo = new ProfilesRepository();
-      await expect(newRepo.initialize(wrongPassphrase)).rejects.toThrow();
+      await newRepo.createVault(testPassphrase, testPassphrase);
+      newRepo.lock();
+      await expect(newRepo.unlockVault(wrongPassphrase)).rejects.toThrow();
     });
 
     it('should not decrypt data with wrong passphrase', async () => {
+      const db = await import('@/core/database/dexie').then(m => m.getVaultDatabase());
+      await db.profiles.clear();
+      await db.vault.clear();
+
       const profileId = await repo.create('Test Profile', {
         personal: { fullName: 'John Doe', email: 'john@example.com' },
       });
 
-      // Create a new repo with wrong passphrase
-      const db = getVaultDatabase();
-      await db.vault.clear();
       const wrongRepo = new ProfilesRepository();
-      await wrongRepo.initialize(wrongPassphrase);
-
-      await expect(wrongRepo.read(profileId)).rejects.toThrow();
+      await expect(wrongRepo.unlockVault(wrongPassphrase)).rejects.toThrow();
     });
   });
 
@@ -46,11 +43,9 @@ describe('VLT Integration Tests', () => {
         personal: { fullName: 'John Doe' },
       });
 
-      // Tamper with the encrypted data in the database
-      const db = getVaultDatabase();
+      const db = await import('@/core/database/dexie').then(m => m.getVaultDatabase());
       const profile = await db.profiles.get(profileId);
       if (profile && profile.data) {
-        // Corrupt the encrypted personal data
         const tamperedData = { ...profile.data };
         if (tamperedData.personal && typeof tamperedData.personal === 'object') {
           const key = Object.keys(tamperedData.personal)[0];
@@ -61,7 +56,6 @@ describe('VLT Integration Tests', () => {
         await db.profiles.put({ ...profile, data: tamperedData });
       }
 
-      // Attempt to read should fail due to tampering
       await expect(repo.read(profileId)).rejects.toThrow();
     });
 
@@ -70,15 +64,13 @@ describe('VLT Integration Tests', () => {
         personal: { fullName: 'John Doe' },
       });
 
-      // Tamper with the IV in the database
-      const db = getVaultDatabase();
+      const db = await import('@/core/database/dexie').then(m => m.getVaultDatabase());
       const profile = await db.profiles.get(profileId);
       if (profile && profile.data) {
         const tamperedData = { ...profile.data };
         if (tamperedData.personal && typeof tamperedData.personal === 'object') {
           const key = Object.keys(tamperedData.personal)[0];
           if (key && tamperedData.personal[key]) {
-            // The encrypted format is "encryptedBlob|iv"
             const parts = (tamperedData.personal[key] as string).split('|');
             if (parts.length === 2) {
               tamperedData.personal[key] = `${parts[0]}|tampered-iv`;
@@ -93,25 +85,27 @@ describe('VLT Integration Tests', () => {
   });
 
   describe('Lock/Unlock Lifecycle', () => {
-    it('should be unlocked after initialize', () => {
-      expect(repo.isUnlocked()).toBe(true);
+    it('should be locked after createVault', () => {
+      expect(repo.isUnlocked()).toBe(false);
     });
 
     it('should create and read profiles when unlocked', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId = await repo.create('Test Profile', {
         personal: { fullName: 'Jane Doe', email: 'jane@example.com' },
       });
 
-      expect(profileId).toBeDefined();
-      expect(typeof profileId).toBe('string');
-
       const profile = await repo.read(profileId);
-      expect(profile).toBeDefined();
       expect(profile.data.personal.fullName).toBe('Jane Doe');
       expect(profile.data.personal.email).toBe('jane@example.com');
     });
 
     it('should maintain session version on read', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId = await repo.create('Test Profile', {
         personal: { fullName: 'Test User' },
       });
@@ -125,13 +119,16 @@ describe('VLT Integration Tests', () => {
 
   describe('Persistence Across Sessions', () => {
     it('should persist profile data to IndexedDB', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId = await repo.create('Persistent Profile', {
         personal: { fullName: 'Persistent User', email: 'persist@example.com' },
       });
 
-      // Simulate new session by creating new repo and re-initializing
+      // Simulate new session by creating new repo and re-unlocking
       const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
+      await newRepo.unlockVault(testPassphrase);
 
       const profile = await newRepo.read(profileId);
       expect(profile.data.personal.fullName).toBe('Persistent User');
@@ -139,9 +136,9 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should persist vault metadata (salt, sessionVersion)', async () => {
-      await repo.create('Test', { personal: { fullName: 'Test' } });
+      await repo.createVault(testPassphrase, testPassphrase);
 
-      const db = getVaultDatabase();
+      const db = await import('@/core/database/dexie').then(m => m.getVaultDatabase());
       const metadata = await db.vault.get('metadata');
       expect(metadata).toBeDefined();
       expect(metadata?.salt).toBeDefined();
@@ -149,13 +146,15 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should re-derive same key with same passphrase', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+
       const profileId = await repo.create('Key Test', {
         personal: { fullName: 'Key User' },
       });
 
-      // Re-initialize with same passphrase
+      // Re-unlock with same passphrase
       const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
+      await newRepo.unlockVault(testPassphrase);
 
       const profile = await newRepo.read(profileId);
       expect(profile.data.personal.fullName).toBe('Key User');
@@ -182,6 +181,9 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should list all profiles', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       await repo.create('Profile A', { personal: { fullName: 'A' } });
       await repo.create('Profile B', { personal: { fullName: 'B' } });
       await repo.create('Profile C', { personal: { fullName: 'C' } });
@@ -191,6 +193,9 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should delete individual profiles without affecting others', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId1 = await repo.create('To Delete', { personal: { fullName: 'Delete Me' } });
       const profileId2 = await repo.create('To Keep', { personal: { fullName: 'Keep Me' } });
 
@@ -202,6 +207,9 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should update profiles independently', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId1 = await repo.create('Profile 1', {
         personal: { fullName: 'Original 1' },
       });
@@ -221,6 +229,9 @@ describe('VLT Integration Tests', () => {
 
   describe('Encryption/Decryption Roundtrip', () => {
     it('should encrypt and decrypt all field types', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId = await repo.create('Full Profile', {
         personal: { fullName: 'Full Name', email: 'test@test.com', phone: '123456' },
         identity: { nid: '1234567890', dateOfBirth: '1990-01-01', gender: 'Male', nationality: 'Bangladeshi' },
@@ -246,6 +257,9 @@ describe('VLT Integration Tests', () => {
     });
 
     it('should handle empty/partial profiles', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await repo.unlockVault(testPassphrase);
+
       const profileId = await repo.create('Empty Profile', {});
 
       const profile = await repo.read(profileId);

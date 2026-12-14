@@ -1,12 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ProfilesRepository } from '@/core/repositories/profiles';
-import { getVaultDatabase } from '@/core/database/dexie';
 
 describe('Vault init test', () => {
   beforeEach(() => {
-    const db = getVaultDatabase();
-    db.profiles.clear();
-    db.vault.clear();
+    // Repository starts in locked state; DB setup handled per-test
   });
 
   it('should create repository with locked state', () => {
@@ -15,28 +12,32 @@ describe('Vault init test', () => {
     expect(repo.getLockState()).toBe('locked');
   });
 
-  it('initVault does not throw on first run', async () => {
+  it('createVault validates empty passphrase throws error', async () => {
     const repo = new ProfilesRepository();
-    await repo.initVault();
-    // initVault only checks for existing profiles, no deriveKey needed
-    expect(repo.isUnlocked()).toBe(false);
+    await expect(repo.createVault('', '')).rejects.toThrow('Passphrase is required');
   });
 
-  it('initialize sets lock state to unlocked when vaultKey is available', async () => {
+  it('createVault validates minimum 12 characters', async () => {
     const repo = new ProfilesRepository();
-    // initialize will attempt deriveKey; in jsdom this will use the mocked path
-    // If deriveKey is not available, the test verifies the repo behavior
-    await expect(repo.initialize('test-password')).rejects.toThrow();
+    await expect(repo.createVault('short', 'short')).rejects.toThrow('Passphrase must be at least 12 characters long');
   });
 
-  it('create profile without initialized vault fails gracefully', async () => {
+  it('createVault validates passphrases must match', async () => {
     const repo = new ProfilesRepository();
-    await expect(repo.create('Test', { personal: { fullName: 'Test' } })).rejects.toThrow();
+    await expect(repo.createVault('test-password', 'different')).rejects.toThrow('Passphrases do not match');
   });
 
-  it('listing profiles returns empty when vault is empty', async () => {
+  it('createVault succeeds with valid passphrases 12+ chars', async () => {
     const repo = new ProfilesRepository();
-    const profiles = await repo.list();
-    expect(profiles.length).toBe(0);
+    await repo.createVault('test-password-123', 'test-password-123');
+    expect(repo.isUnlocked()).toBe(true);
+    expect(repo.getLockState()).toBe('unlocked');
+  });
+
+  it('wrong passphrase fails to unlock after lock', async () => {
+    const repo = new ProfilesRepository();
+    await repo.createVault('test-password-123', 'test-password-123');
+    repo.lock();
+    await expect(repo.unlockVault('wrong-passphrase')).rejects.toThrow();
   });
 });

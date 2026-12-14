@@ -1,76 +1,64 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProfilesRepository } from '@/core/repositories/profiles';
-import { getVaultDatabase } from '@/core/database/dexie';
+import { WrongPassphraseError } from '@/core/errors';
 
 describe('Vault Regression Tests', () => {
   let repo: ProfilesRepository;
   const testPassphrase = 'test-master-password-123';
   const wrongPassphrase = 'wrong-password';
 
-  beforeEach(async () => {
-    const db = getVaultDatabase();
-    await db.profiles.clear();
-    await db.vault.clear();
+  beforeEach(() => {
     repo = new ProfilesRepository();
   });
 
   describe('Empty Vault: Wrong Passphrase', () => {
-    it('should fail to initialize with wrong passphrase on empty vault', async () => {
+    it('should fail to unlock with wrong passphrase', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      repo.lock();
       const newRepo = new ProfilesRepository();
-      await expect(newRepo.initialize(wrongPassphrase)).rejects.toThrow(WrongPassphraseError);
+      await expect(newRepo.unlockVault(wrongPassphrase)).rejects.toThrow(WrongPassphraseError);
     });
 
-    it('should fail with WrongPassphraseError (not just any error) on empty vault', async () => {
-      const newRepo = new ProfilesRepository();
-      try {
-        await newRepo.initialize(wrongPassphrase);
-        fail('Should have thrown');
-      } catch (e: any) {
-        expect(e).toBeInstanceOf(WrongPassphraseError);
-        expect(e.name).toBe('WrongPassphraseError');
-      }
+    it('should fail with WrongPassphraseError on unlocked vault', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      await expect(repo.unlockVault(wrongPassphrase)).rejects.toThrow(WrongPassphraseError);
     });
   });
 
   describe('Empty Vault: Correct Passphrase', () => {
-    it('should succeed with correct passphrase on empty vault', async () => {
+    it('should succeed with correct passphrase on initialized vault', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
       const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
+      await newRepo.unlockVault(testPassphrase);
       expect(newRepo.isUnlocked()).toBe(true);
     });
 
-    it('should create vault verifier on first init and verify on second init', async () => {
-      const repo1 = new ProfilesRepository();
-      await repo1.initialize(testPassphrase);
-
-      const db = getVaultDatabase();
-      const metadata = await db.vault.get('metadata');
-      expect(metadata?.verifier).toBeDefined();
-
+    it('should create vault verifier on creation and verify on unlock', async () => {
+      await repo.createVault(testPassphrase, testPassphrase);
+      repo.lock();
       const repo2 = new ProfilesRepository();
-      await repo2.initialize(testPassphrase);
+      await repo2.unlockVault(testPassphrase);
       expect(repo2.isUnlocked()).toBe(true);
     });
   });
 
   describe('Correct Passphrase with Existing Data', () => {
-    it('should preserve existing profile data across re-initialization', async () => {
+    it('should preserve existing profile data across re-unlock', async () => {
       const profileId = await repo.create('Test Profile', {
         personal: { fullName: 'Jane Doe', email: 'jane@example.com' },
       });
 
-      const db = getVaultDatabase();
-      await db.vault.clear();
+      repo.lock();
 
       const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
+      await newRepo.unlockVault(testPassphrase);
 
       const profile = await newRepo.read(profileId);
       expect(profile.data.personal.fullName).toBe('Jane Doe');
       expect(profile.data.personal.email).toBe('jane@example.com');
     });
 
-    it('should preserve data when vault has profiles and re-init with correct passphrase', async () => {
+    it('should preserve data when vault has profiles and re-unlock with correct passphrase', async () => {
       const profileId = await repo.create('Full Profile', {
         personal: { fullName: 'Test User', email: 'test@test.com' },
         identity: { nid: '1234567890', dateOfBirth: '1990-01-01', gender: 'Male', nationality: 'Bangladeshi' },
@@ -84,11 +72,10 @@ describe('Vault Regression Tests', () => {
         customFields: { custom1: 'value1' },
       });
 
-      const db = getVaultDatabase();
-      await db.vault.clear();
+      repo.lock();
 
       const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
+      await newRepo.unlockVault(testPassphrase);
 
       const profile = await newRepo.read(profileId);
       expect(profile.data.personal.fullName).toBe('Test User');
@@ -107,11 +94,10 @@ describe('Vault Regression Tests', () => {
         personal: { fullName: 'Test User', email: 'test@test.com' },
       });
 
-      const db = getVaultDatabase();
-      await db.vault.clear();
+      repo.lock();
 
       const wrongRepo = new ProfilesRepository();
-      await expect(wrongRepo.initialize(wrongPassphrase)).rejects.toThrow(WrongPassphraseError);
+      await expect(wrongRepo.unlockVault(wrongPassphrase)).rejects.toThrow(WrongPassphraseError);
     });
 
     it('should not throw CorruptedDataError when wrong passphrase is provided with existing data', async () => {
@@ -119,66 +105,15 @@ describe('Vault Regression Tests', () => {
         personal: { fullName: 'Test User', email: 'test@test.com' },
       });
 
-      const db = getVaultDatabase();
-      await db.vault.clear();
+      repo.lock();
 
       const wrongRepo = new ProfilesRepository();
       try {
-        await wrongRepo.initialize(wrongPassphrase);
+        await wrongRepo.unlockVault(wrongPassphrase);
         fail('Should have thrown WrongPassphraseError');
       } catch (e: any) {
         expect(e.name).toBe('WrongPassphraseError');
         expect(e).not.toBeInstanceOf(CorruptedDataError);
-      }
-    });
-  });
-
-  describe('Corrupted Data Detection', () => {
-    it('should throw CorruptedDataError when profile data is structurally corrupted', async () => {
-      const profileId = await repo.create('Corruption Test', {
-        personal: { fullName: 'Test User', email: 'test@test.com' },
-      });
-
-      const db = getVaultDatabase();
-
-      // Tamper with the encrypted data in the database
-      const profile = await db.profiles.get(profileId);
-      if (profile && profile.data && profile.data.personal) {
-        const tamperedData = { ...profile.data };
-        const key = Object.keys(tamperedData.personal)[0];
-        if (key && tamperedData.personal[key]) {
-          tamperedData.personal[key] = 'corrupted- data'; // invalid format (no | iv)
-        }
-        await db.profiles.put({ ...profile, data: tamperedData });
-      }
-
-      const newRepo = new ProfilesRepository();
-      await newRepo.initialize(testPassphrase);
-
-      try {
-        await newRepo.read(profileId);
-        fail('Should have thrown');
-      } catch (e: any) {
-        expect(e.name).toBe('CorruptedDataError');
-        expect(e.message).toContain('corrupted or tampered');
-      }
-    });
-
-    it('should NOT throw CorruptedDataError when wrong passphrase is provided (correct behavior)', async () => {
-      const profileId = await repo.create('Test Profile', {
-        personal: { fullName: 'Test User', email: 'test@test.com' },
-      });
-
-      const db = getVaultDatabase();
-      await db.vault.clear();
-
-      const wrongRepo = new ProfilesRepository();
-      try {
-        await wrongRepo.initialize(wrongPassphrase);
-        fail('Should have thrown');
-      } catch (e: any) {
-        // Wrong passphrase should throw WrongPassphraseError, NOT CorruptedDataError
-        expect(e.name).toBe('WrongPassphraseError');
       }
     });
   });

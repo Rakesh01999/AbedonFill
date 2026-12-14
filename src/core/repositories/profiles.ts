@@ -208,11 +208,6 @@ export class ProfilesRepository {
     return this.lockState === 'unlocked' && this.vaultKey !== null;
   }
 
-  /** Get the current lock state. */
-  getLockState(): VaultLockState {
-    return this.lockState;
-  }
-
   /** Get the vault initialization state from persisted metadata.
    *  Returns 'not-initialized' if no vault exists, or 'initialized' if
    *  metadata (salt, verifier) has been stored. This does NOT reflect
@@ -247,6 +242,32 @@ export class ProfilesRepository {
     this._incrementSessionVersion();
   }
 
+  /** Create vault on first use with passphrase confirmation.
+   *  Validates that passphrases are not empty, match, and are at least 12 characters.
+   *  Initializes vault metadata and sets lockState to 'unlocked'.
+   *  @throws Error if passphrase is empty, passphrases don't match, or passphrase < 12 chars
+   */
+  async createVault(passphrase1: string, passphrase2: string): Promise<void> {
+    if (!passphrase1 || passphrase1.trim() === '') {
+      throw new Error('Passphrase is required');
+    }
+    if (passphrase1 !== passphrase2) {
+      throw new Error('Passphrases do not match');
+    }
+    if (passphrase1.length < 12) {
+      throw new Error('Passphrase must be at least 12 characters long');
+    }
+    await this.initialize(passphrase1);
+  }
+
+  /** Unlock the vault with a master passphrase.
+   *  Derives the vault key and sets lock state to unlocked.
+   *  Throws {WrongPassphraseError} if the passphrase is incorrect.
+   */
+  async unlockVault(masterPassword: string): Promise<void> {
+    await this.initialize(masterPassword);
+  }
+
   /** Check if the vault has expired due to session timeout. */
   hasSessionExpired(): boolean {
     if (this.lockState === 'locked') return true;
@@ -265,7 +286,10 @@ export class ProfilesRepository {
     this.vaultKey = null;
   }
 
-  /** Private: Reset the session expiration timer. */
+  /** Get the current vault lock state. */
+  getLockState(): 'locked' | 'unlocked' {
+    return this.lockState as 'locked' | 'unlocked';
+  }
   private _resetSession(): void {
     // Mark the last accessed time - in a full implementation this
     // would be stored in vault metadata. For now, we just note

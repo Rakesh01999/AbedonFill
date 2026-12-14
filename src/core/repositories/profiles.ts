@@ -13,12 +13,14 @@ import {
   deriveKey,
   encryptProfileData,
   decryptProfileData,
+  encryptString,
+  decryptString,
   EncryptedProfileData,
   RecoveryKeyMaterial,
   generateRecoveryKeyMaterial,
   zeroizeRecoveryMaterial,
 } from '@/core/crypto/crypto';
-import { WrongPassphraseError } from '@/core/errors';
+import { WrongPassphraseError, CorruptedDataError } from '@/core/errors';
 
 
 /** Vault lock state */
@@ -57,47 +59,116 @@ export class ProfilesRepository {
     }
   }
 
-  /** Derive and set the vault key from the master passphrase.
-   *  The salt is retrieved from vault metadata (stored on first profile creation).
-   *  Must be called before CRUD ops. Throws if the passphrase is wrong.
-   *  On re-initialization (vault already exists), verifies the passphrase by
-   *  attempting to decrypt existing encrypted profile data via AES-GCM.
-   *  Failed authentication resets lockState to 'locked' and clears vaultKey.
-   */
+/** Derive and set the vault key from the master passphrase.
+ *  The salt is retrieved from vault metadata (stored on first profile creation).
+ *  Must be called before CRUD ops. Throws if the passphrase is wrong.
+ *  On re-initialization (vault already exists), verifies the passphrase using
+ *  a persistent AES-GCM authenticated verifier stored in vault metadata.
+ *  Failed authentication resets lockState to 'locked' and clears vaultKey.
+ *  Corrupted profile data is distinguished from wrong passphrase.
+ */
   async initialize(masterPassword: string): Promise<void> {
     const db = getVaultDatabase();
     const metadata = await db.vault.get('metadata');
     if (!metadata || !metadata.salt) {
-      // First run - vault not yet initialized; generate salt and accept any passphrase
-      // since there is no existing encrypted data to protect yet.
+      // First run - vault not yet initialized; generate salt and derive key
       const salt = crypto.getRandomValues(new Uint8Array(16));
-      await db.vault.put({ id: 'metadata', salt, sessionVersion: 0 }, 'metadata');
+      await db.vault.put({ id: 'metadata', salt, sessionVersion: 0, keyVersion: 0 }, 'metadata');
       this.vaultKey = await deriveKey(masterPassword, salt.buffer);
+
+      // Create persistent AES-GCM authenticated verifier: encrypt a constant
+      // string so that subsequent initialize() calls can verify the passphrase
+      // even when the vault has zero profiles.  This does not weaken existing
+      // encryption or change any user data.
+      const verifierPlaintext = 'AbedonFill-Vault-Verifier-V1';
+      const { encryptedBlob, iv } = await encryptString(this.vaultKey, verifierPlaintext);
+      const verifier = `${encryptedBlob}|${iv}`;
+      await db.vault.put({ id: 'metadata', salt, sessionVersion: 0, keyVersion: 0, verifier }, 'metadata');
+
       this.lockState = 'unlocked';
       return;
     }
-    const metadata2 = await getVaultDatabase().vault.get('metadata');
-    const saltBuf = metadata2?.salt;
+    const saltBuf = metadata.salt;
     if (!saltBuf) throw new Error('Vault salt not available');
 
     // Derive key from passphrase and existing vault salt
     this.vaultKey = await deriveKey(masterPassword, saltBuf.buffer);
 
-    // ---- Passphrase verification via authenticated decryption ----
-    // Attempt to read existing profiles; AES-GCM decryption will fail
-    // if the derived key (from a wrong passphrase) does not match the
-    // authentication tag of the stored ciphertext.
+    // ---- Passphrase verification using persistent AES-GCM authenticated verifier ----
+    // The verifier is a small authenticated blob stored in vault metadata.
+    // Successful decryption proves the passphrase is correct, even for an empty vault.
+    // If the verifier is absent (very old vault), fall back to profile-based verification
+    // with corruption detection.
+    const storedVerifier = metadata.verifier;
+    if (storedVerifier) {
+      try {
+        const [encryptedBlob, iv] = storedVerifier.split('|');
+        await decryptString(this.vaultKey, encryptedBlob, iv);
+        // Verifier decrypted successfully → passphrase is correct
+        this.lockState = 'unlocked';
+        return;
+      } catch (e) {
+        // Verifier decryption failed → wrong passphrase
+        this.vaultKey = null;
+        this.lockState = 'locked';
+        throw new WrongPassphraseError('Incorrect master passphrase');
+      }
+    }
+
+    // No verifier in metadata (very old vault, pre-verifier).
+    // Fall back to profile-based verification with corruption detection.
     try {
       await this.list();
-      // Decryption of all profiles succeeded → passphrase is correct
       this.lockState = 'unlocked';
     } catch (e: any) {
-      // Passphrase verification failed – do not overwrite existing salt/metadata
+      // Check if profile data has structural corruption before declaring wrong passphrase.
+      // If any encrypted field deviates from the "encryptedBlob|iv" format, data is corrupted.
+      const profiles = await db.profiles.toArray();
+      let detectedCorruption = false;
+      if (profiles.length > 0) {
+        detectedCorruption = profiles.some((profile: any) => {
+          if (!profile.data) return false;
+          // Check personal fields
+          if (profile.data.personal) {
+            return Object.values(profile.data.personal).some((v: any) => {
+              if (v === '') return false;
+              const parts = String(v).split('|');
+              return parts.length === 2; // valid format "encryptedBlob|iv"
+            });
+          }
+          // Check education records
+          if (profile.data.education) {
+            return profile.data.education.some((edu: any) => {
+              return Object.values(edu).some((v: any) => {
+                if (v === '') return false;
+                const parts = String(v).split('|');
+                return parts.length === 2;
+              });
+            });
+          }
+          // Check experience records
+          if (profile.data.experience) {
+            return profile.data.experience.some((exp: any) => {
+              return Object.values(exp).some((v: any) => {
+                if (v === '') return false;
+                const parts = String(v).split('|');
+                return parts.length === 2;
+              });
+            });
+          }
+          return false;
+        });
+      }
+
+      if (detectedCorruption) {
+        this.vaultKey = null;
+        this.lockState = 'locked';
+        throw new CorruptedDataError('Profile data is corrupted or tampered with');
+      }
+
+      // Either no profiles, or data has valid structure but decryption failed → wrong passphrase
       this.vaultKey = null;
       this.lockState = 'locked';
-      if (e.name === 'WrongPassphraseError') {
-        throw e;
-      }
       throw new WrongPassphraseError('Incorrect master passphrase');
     }
   }

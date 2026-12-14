@@ -176,6 +176,50 @@ export const aliasDictionary: AliasDictionary = {
     { alias: 'technical', canonical: 'category' },
     { alias: 'language', canonical: 'category' },
     { alias: 'certification', canonical: 'category' },
+
+    // Division
+    { alias: 'division_bn', canonical: 'division' },
+    { alias: 'division name bn', canonical: 'division' },
+
+    // District
+    { alias: 'district_bn', canonical: 'district' },
+    { alias: 'district name bn', canonical: 'district' },
+
+    // Upazila
+    { alias: 'upazila_bn', canonical: 'upazila' },
+    { alias: 'upazila name bn', canonical: 'upazila' },
+    { alias: 'thana bn', canonical: 'upazila' },
+
+    // Postcode
+    { alias: 'postcode_bn', canonical: 'postcode' },
+    { alias: 'postal code bn', canonical: 'postcode' },
+
+    // Present address bn
+    { alias: 'বর্তমান ঠিকানা', canonical: 'presentAddress' },
+    { alias: 'present address bn', canonical: 'presentAddress' },
+
+    // Permanent address bn
+    { alias: 'স্থায়ী ঠিকানা', canonical: 'permanentAddress' },
+    { alias: 'permanent address bn', canonical: 'permanentAddress' },
+
+    // Father name bn
+    { alias: 'পিতার নাম', canonical: 'fatherName' },
+    { alias: 'father name bn', canonical: 'fatherName' },
+
+    // Mother name bn
+    { alias: 'মাতার নাম', canonical: 'motherName' },
+    { alias: 'mother name bn', canonical: 'motherName' },
+
+    // Spouse name bn
+    { alias: 'পার্থক্য নাম', canonical: 'spouseName' },
+    { alias: 'spouse name bn', canonical: 'spouseName' },
+
+    // Quota
+    { alias: 'quotatype', canonical: 'quota' },
+    { alias: 'quotatype bn', canonical: 'quota' },
+
+    // Departmental status
+    { alias: 'dep_status bn', canonical: 'depStatus' },
   ],
 };
 

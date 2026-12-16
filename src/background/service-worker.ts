@@ -27,18 +27,22 @@ import { exportBackup, restoreBackup } from '@/core/backup/export';
 
 const repo = new ProfilesRepository();
 
-/* ================= Vault Security (optional session auto-lock) =================
+/* ================= Vault Security & Auto-Lock (independent settings) =================
  * Non-sensitive settings live in chrome.storage.local:
- *   vaultSecurityEnabled (boolean, default false = simplified mode)
- *   autoLockMinutes      (5 | 10 | 15 | 30, default 10)
- * The inactivity deadline lives in chrome.storage.session (timestamps only —
- * never keys or passphrases) so it survives worker restarts within a browser
- * session but is cleared when the browser closes. The encryption key itself
- * is NEVER persisted anywhere; a worker/browser restart always re-locks.
+ *   vaultSecurityEnabled (boolean, default false)  -> manual Lock/Unlock workflow
+ *   autoLockEnabled      (boolean, default FALSE)  -> inactivity-based auto-lock
+ *   autoLockMinutes      (5 | 10 | 15 | 30, default 10, only used when auto-lock is ON)
+ *
+ * Vault Security and Auto-Lock are INDEPENDENT: enabling security never arms
+ * the inactivity timer, and disabling auto-lock never touches security or the
+ * lock state. The inactivity deadline lives in chrome.storage.session
+ * (timestamps only — never keys or passphrases). The encryption key itself is
+ * NEVER persisted anywhere; a worker/browser restart always re-locks.
  * This worker is the single authority for lock decisions; pages only report
  * activity and render the broadcast state.
  */
 const SEC_ENABLED_KEY = 'vaultSecurityEnabled';
+const SEC_AUTO_ENABLED_KEY = 'autoLockEnabled';
 const SEC_MINUTES_KEY = 'autoLockMinutes';
 const SEC_SESSION_KEY = 'vaultAutoLock';
 const SEC_BROADCAST_KEY = 'vaultLockBroadcast';
@@ -47,13 +51,34 @@ const ALLOWED_MINUTES = [5, 10, 15, 30];
 
 let opInProgress = 0;
 
-interface SecuritySettings { enabled: boolean; minutes: number }
+interface SecuritySettings { enabled: boolean; autoLockEnabled: boolean; minutes: number }
 interface SessionAutoLock { lastActivityAt: number; deadline: number }
 
 async function getSecuritySettings(): Promise<SecuritySettings> {
-  const s = await chrome.storage.local.get([SEC_ENABLED_KEY, SEC_MINUTES_KEY]);
+  const s = await chrome.storage.local.get([SEC_ENABLED_KEY, SEC_AUTO_ENABLED_KEY, SEC_MINUTES_KEY]);
   const minutes = ALLOWED_MINUTES.includes(s[SEC_MINUTES_KEY]) ? s[SEC_MINUTES_KEY] : 10;
-  return { enabled: s[SEC_ENABLED_KEY] === true, minutes };
+  return {
+    enabled: s[SEC_ENABLED_KEY] === true,
+    autoLockEnabled: s[SEC_AUTO_ENABLED_KEY] === true, // default OFF
+    minutes,
+  };
+}
+
+/**
+ * Drop any inactivity deadline and alarm. Used whenever Auto-Lock is (or must
+ * be treated as) OFF, so a stale deadline restored from session storage or a
+ * surviving chrome.alarms entry can never lock the vault.
+ */
+async function purgeAutoLockState(): Promise<void> {
+  const session = await getSessionAutoLock();
+  const alarm = await chrome.alarms.get(SEC_ALARM);
+  if (session) await chrome.storage.session.remove(SEC_SESSION_KEY);
+  if (alarm) await chrome.alarms.clear(SEC_ALARM);
+}
+
+/** True only when BOTH Vault Security and Auto-Lock are enabled. */
+function autoLockActive(settings: SecuritySettings): boolean {
+  return settings.enabled && settings.autoLockEnabled;
 }
 
 async function getSessionAutoLock(): Promise<SessionAutoLock | null> {
@@ -72,10 +97,10 @@ async function scheduleAutoLockAlarm(deadline: number | null): Promise<void> {
 
 /** Record meaningful user activity and push the inactivity deadline out. */
 async function touchActivity(): Promise<void> {
-  const { enabled, minutes } = await getSecuritySettings();
-  if (!enabled || !repo.isUnlocked()) return;
+  const settings = await getSecuritySettings();
+  if (!autoLockActive(settings) || !repo.isUnlocked()) return;
   const now = Date.now();
-  const deadline = now + minutes * 60000;
+  const deadline = now + settings.minutes * 60000;
   await chrome.storage.session.set({ [SEC_SESSION_KEY]: { lastActivityAt: now, deadline } satisfies SessionAutoLock });
   await scheduleAutoLockAlarm(deadline);
 }
@@ -87,8 +112,14 @@ async function touchActivity(): Promise<void> {
  * Returns true if it locked.
  */
 async function enforceAutoLock(): Promise<boolean> {
-  const { enabled } = await getSecuritySettings();
-  if (!enabled || !repo.isUnlocked() || opInProgress > 0) return false;
+  const settings = await getSecuritySettings();
+  // Hard guarantee: with Auto-Lock OFF (or Security OFF) no inactivity lock may
+  // ever happen. Any leftover deadline/alarm is invalidated here as well.
+  if (!autoLockActive(settings)) {
+    await purgeAutoLockState();
+    return false;
+  }
+  if (!repo.isUnlocked() || opInProgress > 0) return false;
   const state = await getSessionAutoLock();
   if (state && Date.now() >= state.deadline) {
     repo.lock();
@@ -120,9 +151,22 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(async () => {
   // Browser restart: session storage is cleared by Chrome and the in-memory
   // key is gone with the previous worker, so the vault starts locked.
-  // Just make sure no stale alarm survives.
-  await scheduleAutoLockAlarm(null);
+  // Make sure no stale alarm survives (and none if Auto-Lock is off).
+  const settings = await getSecuritySettings();
+  if (autoLockActive(settings)) {
+    await scheduleAutoLockAlarm(null);
+  } else {
+    await purgeAutoLockState();
+  }
 });
+
+// Worker startup sweep: a chrome.alarms entry or session deadline may survive a
+// worker restart. If Auto-Lock is not fully enabled they are invalidated here
+// so nothing can lock the vault from a stale deadline.
+void (async () => {
+  const settings = await getSecuritySettings();
+  if (!autoLockActive(settings)) await purgeAutoLockState();
+})();
 
 chrome.runtime.onMessage.addListener(
   (
@@ -187,7 +231,14 @@ chrome.runtime.onMessage.addListener(
 async function handleVaultAction(action: string, payload: any): Promise<any> {
   // Single authority check: an expired inactivity deadline locks before any
   // vault operation runs (deferred while another operation is in flight).
-  await enforceAutoLock();
+  // Exception: an explicit VAULT_SECURITY_SET is applied first — disabling
+  // security (or changing its duration) is a deliberate user action right
+  // now and must not be pre-empted by a stale deadline. The finally-block
+  // enforces afterwards with the new settings in place. Disabling never
+  // unlocks: if the vault was already locked it stays locked.
+  if (action !== 'VAULT_SECURITY_SET') {
+    await enforceAutoLock();
+  }
   opInProgress++;
   try {
     switch (action) {
@@ -201,6 +252,7 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
           unlocked: repo.isUnlocked(),
           lockState: repo.getLockState(),
           securityEnabled: sec.enabled,
+          autoLockEnabled: sec.autoLockEnabled,
           autoLockMinutes: sec.minutes,
           autoLockDeadline: session?.deadline ?? null,
           lastActivityAt: session?.lastActivityAt ?? null,
@@ -226,6 +278,7 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
         return {
           status: 'ok',
           enabled: sec.enabled,
+          autoLockEnabled: sec.autoLockEnabled,
           minutes: sec.minutes,
           unlocked: repo.isUnlocked(),
           deadline: session?.deadline ?? null,
@@ -235,20 +288,31 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
       case 'VAULT_SECURITY_SET': {
         const cur = await getSecuritySettings();
         const enabled = payload?.enabled !== undefined ? !!payload.enabled : cur.enabled;
+        const autoLockEnabled =
+          payload?.autoLockEnabled !== undefined ? !!payload.autoLockEnabled : cur.autoLockEnabled;
         const minutes = ALLOWED_MINUTES.includes(payload?.autoLockMinutes) ? payload.autoLockMinutes : cur.minutes;
-        await chrome.storage.local.set({ [SEC_ENABLED_KEY]: enabled, [SEC_MINUTES_KEY]: minutes });
+        await chrome.storage.local.set({
+          [SEC_ENABLED_KEY]: enabled,
+          [SEC_AUTO_ENABLED_KEY]: autoLockEnabled,
+          [SEC_MINUTES_KEY]: minutes,
+        });
         let deadline: number | null = null;
-        if (!enabled) {
+        if (!enabled || !autoLockEnabled) {
+          // Invalidate the previous deadline and clear the alarm. Turning a
+          // setting off never unlocks (or locks) the vault itself.
           await chrome.storage.session.remove(SEC_SESSION_KEY);
           await scheduleAutoLockAlarm(null);
         } else if (repo.isUnlocked()) {
-          const prev = await getSessionAutoLock();
-          const anchor = cur.enabled && prev ? prev.lastActivityAt : Date.now();
+          // The settings change itself is user activity *now*: anchor the
+          // deadline at the current time, never at a stale last-activity
+          // timestamp (which could put the deadline in the past and lock
+          // the vault the instant the user changes duration).
+          const anchor = Date.now();
           deadline = anchor + minutes * 60000;
           await chrome.storage.session.set({ [SEC_SESSION_KEY]: { lastActivityAt: anchor, deadline } satisfies SessionAutoLock });
           await scheduleAutoLockAlarm(deadline);
         }
-        return { status: 'ok', enabled, minutes, deadline };
+        return { status: 'ok', enabled, autoLockEnabled, minutes, deadline };
       }
       case 'LIST_PROFILES': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');

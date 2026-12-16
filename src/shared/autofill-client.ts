@@ -20,6 +20,7 @@ export interface VaultState {
 
 export interface SecuritySettings {
   enabled: boolean;
+  autoLockEnabled: boolean;
   minutes: number;
   unlocked: boolean;
   deadline: number | null;
@@ -30,6 +31,7 @@ export async function getSecuritySettings(): Promise<SecuritySettings> {
   const r = await send('VAULT_SECURITY_GET');
   return {
     enabled: !!r.enabled,
+    autoLockEnabled: !!r.autoLockEnabled,
     minutes: Number(r.minutes ?? 10),
     unlocked: !!r.unlocked,
     deadline: r.deadline ?? null,
@@ -37,13 +39,19 @@ export async function getSecuritySettings(): Promise<SecuritySettings> {
   };
 }
 
-export async function setSecuritySettings(patch: { enabled?: boolean; autoLockMinutes?: number }): Promise<SecuritySettings> {
+export async function setSecuritySettings(patch: {
+  enabled?: boolean;
+  autoLockEnabled?: boolean;
+  autoLockMinutes?: number;
+}): Promise<SecuritySettings> {
   const payload: Record<string, unknown> = {};
   if (patch.enabled !== undefined) payload.enabled = patch.enabled;
+  if (patch.autoLockEnabled !== undefined) payload.autoLockEnabled = patch.autoLockEnabled;
   if (patch.autoLockMinutes !== undefined) payload.autoLockMinutes = patch.autoLockMinutes;
   const r = await send('VAULT_SECURITY_SET', payload);
   return {
     enabled: !!r.enabled,
+    autoLockEnabled: !!r.autoLockEnabled,
     minutes: Number(r.minutes ?? 10),
     unlocked: true,
     deadline: r.deadline ?? null,

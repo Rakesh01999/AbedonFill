@@ -255,7 +255,7 @@ export async function restoreBackup(
       // Re-encrypt under the target repository's current vault key. Callers
       // should pass their unlocked repository; a fresh instance would not be
       // unlocked and create() would fail (or fall back to auto-init).
-      const repo = repository ?? new (await import('@/core/repositories/profiles')).ProfilesRepository();
+      const repo = repository ?? new ProfilesRepository();
       await repo.create(bp.label, profileRecord.data as any); // will re-encrypt with current vault key
 
       restoredCount++;

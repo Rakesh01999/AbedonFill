@@ -159,12 +159,12 @@ export interface FillOutcome {
  * -> EXECUTE_FILL_APPROVED (service worker enriches + forwards to the
  * content script, which writes Confirmed entries only).
  */
-export async function executeAutofill(
-  tabId: number,
+/** Build (but do not execute) a fill plan — used by the popup Review step. */
+export async function requestFillPlan(
   domain: string,
   fields: any[],
   profileId?: string,
-): Promise<FillOutcome> {
+): Promise<{ fillPlan: any[]; action: string }> {
   const planResp = await chrome.runtime.sendMessage({
     action: 'GET_FILL_PLAN',
     payload: { fieldDescriptors: fields, domain, profileId },
@@ -172,7 +172,16 @@ export async function executeAutofill(
   if (!planResp || planResp.status === 'error') {
     throw new Error(planResp?.message || 'Could not build fill plan');
   }
-  const fillPlan = planResp.fillPlan ?? [];
+  return { fillPlan: planResp.fillPlan ?? [], action: String(planResp.action ?? '') };
+}
+
+/** Execute a previously built fill plan on a tab. */
+export async function executeFillPlan(
+  tabId: number,
+  fillPlan: any[],
+  profileId?: string,
+  action = '',
+): Promise<FillOutcome> {
   const confirmedIds = fillPlan
     .map((e: any, i: number) => (e.status === 'Confirmed' ? String(i) : null))
     .filter(Boolean)
@@ -191,6 +200,16 @@ export async function executeAutofill(
     needsReview: Number(execResp.needsReview ?? 0),
     skipped: Number(execResp.skipped ?? 0),
     total: Number(execResp.total ?? fillPlan.length),
-    action: String(planResp.action ?? ''),
+    action,
   };
+}
+
+export async function executeAutofill(
+  tabId: number,
+  domain: string,
+  fields: any[],
+  profileId?: string,
+): Promise<FillOutcome> {
+  const { fillPlan, action } = await requestFillPlan(domain, fields, profileId);
+  return executeFillPlan(tabId, fillPlan, profileId, action);
 }

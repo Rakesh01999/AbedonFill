@@ -5,7 +5,11 @@ import {
 import { 
   deriveKey, 
   decryptProfileData, 
-  EncryptedProfileData 
+  importDataKey,
+  wrapKeyForStorage,
+  unwrapKeyFromStorage,
+  EncryptedProfileData,
+  type WrappedKeyBlob,
 } from '@/core/crypto/crypto';
 import { ProfilesRepository } from '@/core/repositories/profiles';
 import { getVaultDatabase } from '@/core/database/dexie';
@@ -48,6 +52,11 @@ export interface BackupManifest {
   };
   /** Wrapped Vault Key - can be unwrapped only with the correct master passphrase */
   wrappedVaultKey: WrappedVaultKey;
+  /** Optional: the vault data key wrapped under a KEK derived from the
+   *  backup passphrase + this manifest's salt. Lets backups of vaults whose
+   *  data key is NOT the direct PBKDF2 output (wrapped vaults) be restored
+   *  with just the backup passphrase. Absent in backups of legacy vaults. */
+  wrappedDataKey?: WrappedKeyBlob;
   /** Profiles - each entry has the plaintext index for UI listing
    *  and the encrypted data that requires the passphrase to decrypt. */
   profiles: BackupProfile[];
@@ -99,7 +108,7 @@ export interface BackupProfile {
  */
 export async function exportBackup(
   repository: ProfilesRepository,
-  _masterPassword: string,
+  masterPassword: string,
 ): Promise<BackupManifest> {
   // 1. Get the existing vault salt from metadata (do not generate a new one)
   //    This ensures restore with the correct passphrase derives the same key
@@ -110,6 +119,20 @@ export async function exportBackup(
   } catch {
     // Fallback: generate a fresh salt if vault is not initialized
     saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  }
+
+  // 1b. If a backup passphrase was supplied and the vault's data key is
+  //     available in memory, wrap it under the passphrase-derived KEK so the
+  //     backup can be restored even when the data key is not the direct
+  //     PBKDF2 output (Convenience Mode / re-wrapped Protected Mode).
+  let wrappedDataKey: WrappedKeyBlob | undefined;
+  if (masterPassword) {
+    const rawDataKey = repository.copyDataKeyRaw();
+    if (rawDataKey) {
+      const saltBuffer = saltBytes.buffer.slice(0, saltBytes.byteLength) as ArrayBuffer;
+      const kek = await deriveKey(masterPassword, saltBuffer);
+      wrappedDataKey = await wrapKeyForStorage(kek, rawDataKey);
+    }
   }
 
   // 2. Get all profiles from IndexedDB — RAW records.
@@ -170,6 +193,7 @@ export async function exportBackup(
       wrappedKey: '',
       wrapNonce: '',
     } as WrappedVaultKey,
+    wrappedDataKey,
     profiles: backupProfiles,
     documents: allProfiles.length > 0 ? [] : [],
     summary: {
@@ -226,7 +250,31 @@ export async function restoreBackup(
   // 1. Derive the vault key from the master password and the salt from the manifest
   // manifest.kdf.salt is base64-encoded; decode to ArrayBuffer for deriveKey
   const saltBytes = Uint8Array.from(atob(manifest.kdf.salt), (c) => c.charCodeAt(0));
-  const key = await deriveKey(masterPassword, saltBytes.buffer);
+  const saltBuffer = saltBytes.buffer.slice(0, saltBytes.byteLength) as ArrayBuffer;
+  let key: CryptoKey;
+  if (manifest.wrappedDataKey) {
+    // Backup carries the data key wrapped under the backup passphrase.
+    const kek = await deriveKey(masterPassword, saltBuffer);
+    const raw = await unwrapKeyFromStorage(kek, manifest.wrappedDataKey);
+    key = await importDataKey(raw);
+  } else {
+    key = await deriveKey(masterPassword, saltBuffer);
+    // Same-vault fallback: if the data key was re-wrapped under a different
+    // passphrase, the current vault can unwrap it with this KEK.
+    if (repository && manifest.profiles.length > 0) {
+      const kek = await deriveKey(masterPassword, saltBuffer);
+      let directOk = true;
+      try {
+        await decryptProfileData(key, manifest.profiles[0].encryptedData as EncryptedProfileData);
+      } catch {
+        directOk = false;
+      }
+      if (!directOk) {
+        const alt = await repository.unwrapDataKeyWith(kek);
+        if (alt) key = alt;
+      }
+    }
+  }
 
   // 2. Validate schema version compatibility
   if (manifest.schemaVersion > 1) {

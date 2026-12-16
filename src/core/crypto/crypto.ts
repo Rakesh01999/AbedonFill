@@ -179,6 +179,79 @@ export async function decryptString(
   return decoder.decode(plaintext);
 }
 
+/* ==========================================================================
+ * Device-local key material (Convenience Mode)
+ *
+ * The vault data key is wrapped by a NON-EXTRACTABLE AES-GCM CryptoKey that
+ * lives in IndexedDB. WebCrypto guarantees the device key's raw bytes can
+ * never be read by JavaScript; it can only encrypt/decrypt. Only the wrapped
+ * ciphertext is stored, never a raw or extractable key.
+ * ========================================================================== */
+
+/** Generate a non-extractable AES-256-GCM device key. */
+export async function generateDeviceKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: AES_KEY_SIZE },
+    false, // non-extractable: raw key bytes are unreadable from JS
+    ['encrypt', 'decrypt'],
+  ) as Promise<CryptoKey>;
+}
+
+/** Import raw data-key bytes as a non-extractable AES-GCM key. */
+export async function importDataKey(raw: ArrayBuffer | Uint8Array): Promise<CryptoKey> {
+  const src = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  const bytes = new Uint8Array(src.byteLength);
+  bytes.set(src);
+  return crypto.subtle.importKey('raw', bytes.buffer, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+/** Base64-encode raw key bytes (used only in memory while wrapping). */
+export function bytesToBase64(bytes: ArrayBuffer | Uint8Array): string {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return btoa(String.fromCharCode(...arr));
+}
+
+/** Decode base64 raw key bytes. */
+export function base64ToBytes(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+export interface WrappedKeyBlob { encryptedBlob: string; iv: string }
+
+/** Wrap (encrypt) raw data-key bytes with a wrapping key (device key or KEK). */
+export async function wrapKeyForStorage(wrappingKey: CryptoKey, rawKey: ArrayBuffer | Uint8Array): Promise<WrappedKeyBlob> {
+  return encryptString(wrappingKey, bytesToBase64(rawKey));
+}
+
+/** Unwrap stored data-key bytes. Throws if the wrapping key is wrong. */
+export async function unwrapKeyFromStorage(wrappingKey: CryptoKey, wrapped: WrappedKeyBlob): Promise<ArrayBuffer> {
+  const b64 = await decryptString(wrappingKey, wrapped.encryptedBlob, wrapped.iv);
+  return base64ToBytes(b64);
+}
+
+/** PBKDF2-SHA-256 deriveBits (same parameters as deriveKey) for wrapping. */
+export async function deriveKeyBits(
+  masterPassword: string,
+  salt: ArrayBuffer,
+  iterations = 100000,
+): Promise<ArrayBuffer> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(masterPassword),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits'],
+  );
+  return crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    keyMaterial,
+    256,
+  );
+}
+
 /** Encrypt all sensitive fields in a ProfileData record.
  *  Non-sensitive fields (skills, customFields structure) are left plain.
  *  Returns a new EncryptedProfileData with encrypted blobs.

@@ -18,11 +18,11 @@
 - **Version**: 1.0.0
 - **Support Status**: supported
 - **Declared Domains**: teletalk.gov.bd, www.teletalk.gov.bd
-- **Enhancement**: `enhanceMatchCandidate` provides bilingual alias mapping
-  - Education aliases: exam→exam_type, result→pass_result, organization→institution_name, from→education_start_date, to→education_end_date
-  - Personal aliases: fullName→full_name, dateOfBirth→date_of_birth, email→email_address, phone→mobile_number
-  - Experience aliases: company→employer_name, responsibilities→key_responsibilities
-- **Injection**: `injectFillValue` supports domId, name, and aria-label-based field discovery
+- **Enhancement**: `enhanceMatchCandidate` rewrites the matched alias to the Teletalk form-name alias for known canonicals (it does not change the canonical key):
+  - Personal: fullName→full_name, nameEn→english name, dateOfBirth→dob, nidNo→nid_no, mobile→mobile, email→email, gender→gender, nationality→nationality, presentAddress→present_address, permanentAddress→permanent_address, division/district/upazila/postcode→same
+  - Education: sscExam→ssc_exam, hscExam→hsc_exam, graExam→gra_exam, masExam→mas_exam
+  - Experience: experienceComputer→other_exp[0][value], experienceSatlipi→other_exp[1][value]
+- **Injection**: `injectFillValue` supports domId, name, and aria-label-based field discovery. Note: the content-script writer does not currently call `injectFillValue` (it writes `Confirmed` fill-plan entries itself), and the `customDatePicker` capability is a declared flag with no dedicated date-picker interaction code yet.
 
 ## Portal Form Patterns
 Teletalk government job application forms typically include fields for:

@@ -1,8 +1,7 @@
 # AbedonFill — Project Structure (as-built)
 
 Verified against the working tree on 2026-12-16. This describes what exists in
-code today, not the design intent in `docs/PRD.md` (requirements) or the
-reference analyses under `docs/reference-analysis/`.
+code today, not the design intent in `docs/PRD.md` (requirements).
 
 ## Directory tree
 
@@ -28,9 +27,7 @@ AbedonFill/
 │   ├── DEVELOPMENT_WORKFLOW.md
 │   ├── PRD.md / TASKS.md / SECURITY.md / BACKUP-RESTORE.md / SUPPORTED-SITES.md
 │   ├── PRIVACY.md                 # Privacy Policy — do not modify casually
-│   ├── REFERENCE_IMPLEMENTATION_MAP.md
-│   ├── AbedonFill_Detailed_Requirements_BN.docx
-│   └── reference-analysis/        # notes on habib-sir/Autofill-Job-apply and mohifullstack/auto-fill-v1
+│   └── AbedonFill_Detailed_Requirements_BN.docx
 ├── src/
 │   ├── background/service-worker.ts
 │   ├── content/content-script.ts, writer.ts

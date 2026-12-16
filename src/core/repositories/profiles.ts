@@ -397,9 +397,12 @@ export class ProfilesRepository {
     };
   }
 
-  /** Update an existing profile.
+  /** Update an existing profile (data and, optionally, its label).
+   *  The profile id and every other field are preserved; an omitted or blank
+   *  label keeps the existing one. A label change updates the same record
+   *  (never creates a duplicate).
    */
-  async update(id: string, updates: Partial<ProfileData>): Promise<void> {
+  async update(id: string, updates: Partial<ProfileData>, options?: { label?: string }): Promise<void> {
     if (!this.vaultKey) {
       throw new Error('Vault not initialized; call initialize() first.');
     }
@@ -423,10 +426,10 @@ export class ProfilesRepository {
     // Re-encrypt with current vault key
     const encryptedData = await encryptProfileData(this.vaultKey, mergedData);
 
-    // Preserve original metadata, update timestamp
+    // Preserve original metadata, update timestamp; keep the old label if none given
     const profile: ProfileRecord = {
       id: existing.id,
-      label: existing.label,
+      label: options?.label?.trim() || existing.label,
       sessionVersion: existing.sessionVersion,
       schemaVersion: existing.schemaVersion,
       createdAt: existing.createdAt,

@@ -28,7 +28,8 @@
     "storage",
     "activeTab",
     "sidePanel",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [],
   "optional_host_permissions": [

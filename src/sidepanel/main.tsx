@@ -7,6 +7,8 @@ import {
   getActiveTab,
   inspectTab,
   executeAutofill,
+  startActivityTracking,
+  onVaultLockBroadcast,
   type ProfileSummary,
 } from '@/shared/autofill-client';
 
@@ -22,6 +24,18 @@ const SidePanel: React.FC = () => {
   const [status, setStatus] = React.useState('');
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+
+  // Stay in sync with worker-side lock state (auto-lock, lock from another page).
+  React.useEffect(() => {
+    const stopTracking = startActivityTracking();
+    const unsubscribe = onVaultLockBroadcast(() => {
+      window.location.reload();
+    });
+    return () => {
+      stopTracking();
+      unsubscribe();
+    };
+  }, []);
 
   React.useEffect(() => {
     (async () => {

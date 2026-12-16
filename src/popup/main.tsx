@@ -10,6 +10,8 @@ import {
   inspectTab,
   requestFillPlan,
   executeFillPlan,
+  startActivityTracking,
+  onVaultLockBroadcast,
   type ProfileSummary,
 } from '@/shared/autofill-client';
 
@@ -129,6 +131,27 @@ export const Popup: React.FC = () => {
       })
       .catch(() => setInitialized(true));
   }, [refreshProfiles]);
+
+  // Auto-lock activity tracking + live lock sync from the service worker.
+  React.useEffect(() => {
+    const stopTracking = startActivityTracking();
+    const unsubscribe = onVaultLockBroadcast((isUnlocked, reason) => {
+      if (!isUnlocked) {
+        setUnlocked(false);
+        setInspected(null);
+        setApproved([]);
+        setSuccess('');
+        setProfiles([]);
+        if (reason === 'auto') {
+          setError('Your vault locked automatically after a period of inactivity. Enter your passphrase to continue.');
+        }
+      }
+    });
+    return () => {
+      stopTracking();
+      unsubscribe();
+    };
+  }, []);
 
   const resetInspection = () => {
     setInspected(null);
@@ -403,8 +426,8 @@ export const Popup: React.FC = () => {
               <ul className="review-list">
                 {inspected.plan.map((e: any, i: number) => (
                   <li key={i} className={rowClass(e.status)}>
-                    <span className="review-row__label" title={e.label || e.canonical}>
-                      {e.label || e.descriptor?.label || e.canonical}
+                    <span className="review-row__label" title={e.descriptor?.label || e.label || e.canonical}>
+                      {e.descriptor?.label || e.label || e.canonical}
                     </span>
                     {e.status === 'Needs review' && (
                       <label className="approve-label" htmlFor={`approve-${i}`}>

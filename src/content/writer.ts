@@ -99,6 +99,50 @@ select[name="${descriptor.name}"]`,
       return false;
     }
 
+    // Radio groups: check the option whose value matches the planned value.
+    if (descriptor.type === 'radio' && descriptor.name) {
+      const radios = document.querySelectorAll<HTMLInputElement>(
+        `input[type="radio"][name="${CSS.escape(descriptor.name)}"]`,
+      );
+      for (const radio of Array.from(radios)) {
+        if (radio.disabled) continue;
+        if (radio.value === value) {
+          radio.checked = true;
+          radio.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+          radio.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+          return true;
+        }
+      }
+      console.warn(`[abedon-fill] No radio option "${value}" in group ${descriptor.name}`);
+      return false;
+    }
+
+    // Checkboxes: set the checked state from the planned value.
+    if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+      const truthy =
+        ['true', 'yes', 'on', '1'].includes(value.toLowerCase()) || value === field.value;
+      field.checked = truthy;
+      field.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+      return truthy;
+    }
+
+    // Selects: choose the matching option by value or label, then set .value
+    // (setAttribute('value', …) does not change a select's selection).
+    if (field instanceof HTMLSelectElement) {
+      const opt = Array.from(field.options).find(
+        (o) => o.value === value || o.label === value || o.text.trim() === value,
+      );
+      if (!opt) {
+        console.warn(`[abedon-fill] No select option matching "${value}" for ${descriptor.id}`);
+        return false;
+      }
+      field.value = opt.value;
+      field.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+      return true;
+    }
+
     // Do not overwrite values that are not empty, unless the field is explicitly empty
     const existingValue = field.getAttribute('value') || '';
     if (existingValue && existingValue !== value) {
@@ -110,8 +154,18 @@ select[name="${descriptor.name}"]`,
       return false;
     }
 
-    // Set the value property/attribute
-    field.setAttribute('value', value);
+    // Set the value via the native setter so framework-controlled inputs and
+    // textareas actually update (setAttribute('value') no-ops on textareas
+    // and is ignored by React-controlled inputs).
+    if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+      const proto =
+        field instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(field, value);
+      else field.value = value;
+    }
 
     // Dispatch native events to notify the page and any frameworks
     const inputEvent = new Event('input', { bubbles: true, cancelable: true });

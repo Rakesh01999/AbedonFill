@@ -220,6 +220,45 @@ export const aliasDictionary: AliasDictionary = {
 
     // Departmental status
     { alias: 'dep_status bn', canonical: 'depStatus' },
+
+    // Family names (English forms; apostrophes are stripped by normalizeLabel,
+    // so "Father's Name" arrives as "fathers name")
+    { alias: 'fathers name', canonical: 'fatherName' },
+    { alias: 'father name', canonical: 'fatherName' },
+    { alias: 'mothers name', canonical: 'motherName' },
+    { alias: 'mother name', canonical: 'motherName' },
+    { alias: 'spouse name', canonical: 'spouseName' },
+
+    // Identity extras
+    { alias: 'blood group', canonical: 'bloodGroup' },
+    { alias: 'marital status', canonical: 'maritalStatus' },
+    { alias: 'পূর্ণ নাম', canonical: 'fullName' },
+
+    // Education — SSC
+    { alias: 'ssc exam', canonical: 'sscExam' },
+    { alias: 'ssc roll', canonical: 'sscRoll' },
+    { alias: 'ssc group', canonical: 'sscGroup' },
+    { alias: 'ssc board', canonical: 'sscBoard' },
+    { alias: 'ssc result', canonical: 'sscResult' },
+    { alias: 'ssc year', canonical: 'sscYear' },
+    { alias: 'ssc passing year', canonical: 'sscYear' },
+
+    // Education — HSC
+    { alias: 'hsc exam', canonical: 'hscExam' },
+    { alias: 'hsc roll', canonical: 'hscRoll' },
+    { alias: 'hsc group', canonical: 'hscGroup' },
+    { alias: 'hsc board', canonical: 'hscBoard' },
+    { alias: 'hsc result', canonical: 'hscResult' },
+    { alias: 'hsc year', canonical: 'hscYear' },
+    { alias: 'hsc passing year', canonical: 'hscYear' },
+
+    // Education — Graduation / Masters
+    { alias: 'graduation exam', canonical: 'graExam' },
+    { alias: 'graduation result', canonical: 'graResult' },
+    { alias: 'graduation year', canonical: 'graYear' },
+    { alias: 'masters result', canonical: 'masResult' },
+    { alias: 'masters exam', canonical: 'masExam' },
+    { alias: 'masters year', canonical: 'masYear' },
   ],
 };
 

@@ -327,6 +327,12 @@ export function inspectPage(): FieldDescriptor[] {
       continue;
     }
 
+    // Checkboxes and file inputs are emitted by their dedicated loops below;
+    // pushing them here too would duplicate their descriptors.
+    if (tag === 'input' && (type === 'checkbox' || type === 'file')) {
+      continue;
+    }
+
     let options: ReadonlyArray<{ value: string; label: string }> | null = null;
 
     if (tag === 'select') {
@@ -365,9 +371,13 @@ export function inspectPage(): FieldDescriptor[] {
     const placeholder = getAttribute(first, 'placeholder');
     const stableId = generateStableId('input', name, domId, placeholder);
 
+    // Group label: prefer the fieldset legend ("Marital Status") over the
+    // first option's own label ("Single"), which would never match.
+    const groupLegend = first.closest('fieldset')?.querySelector('legend')?.textContent?.trim();
+
     fields.push({
       id: stableId,
-      label: resolveLabel(first),
+      label: groupLegend || resolveLabel(first),
       name: name || null,
       domId: domId || null,
       placeholder: placeholder || null,

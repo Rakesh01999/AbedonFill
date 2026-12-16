@@ -12,6 +12,80 @@ export interface VaultState {
   initialized: boolean;
   unlocked: boolean;
   lockState: 'locked' | 'unlocked';
+  securityEnabled?: boolean;
+  autoLockMinutes?: number;
+  autoLockDeadline?: number | null;
+  lastActivityAt?: number | null;
+}
+
+export interface SecuritySettings {
+  enabled: boolean;
+  minutes: number;
+  unlocked: boolean;
+  deadline: number | null;
+  lastActivityAt: number | null;
+}
+
+export async function getSecuritySettings(): Promise<SecuritySettings> {
+  const r = await send('VAULT_SECURITY_GET');
+  return {
+    enabled: !!r.enabled,
+    minutes: Number(r.minutes ?? 10),
+    unlocked: !!r.unlocked,
+    deadline: r.deadline ?? null,
+    lastActivityAt: r.lastActivityAt ?? null,
+  };
+}
+
+export async function setSecuritySettings(patch: { enabled?: boolean; autoLockMinutes?: number }): Promise<SecuritySettings> {
+  const payload: Record<string, unknown> = {};
+  if (patch.enabled !== undefined) payload.enabled = patch.enabled;
+  if (patch.autoLockMinutes !== undefined) payload.autoLockMinutes = patch.autoLockMinutes;
+  const r = await send('VAULT_SECURITY_SET', payload);
+  return {
+    enabled: !!r.enabled,
+    minutes: Number(r.minutes ?? 10),
+    unlocked: true,
+    deadline: r.deadline ?? null,
+    lastActivityAt: null,
+  };
+}
+
+let lastActivitySent = 0;
+
+/** Report meaningful user activity to the worker (throttled to 15s per page). */
+export function reportActivity(): void {
+  const now = Date.now();
+  if (now - lastActivitySent < 15000) return;
+  lastActivitySent = now;
+  chrome.runtime.sendMessage({ action: 'VAULT_ACTIVITY' }).catch(() => undefined);
+}
+
+/** Start reporting pointer/keyboard/input activity; returns a cleanup fn. */
+export function startActivityTracking(): () => void {
+  const handler = () => reportActivity();
+  window.addEventListener('pointerdown', handler);
+  window.addEventListener('keydown', handler);
+  window.addEventListener('input', handler);
+  return () => {
+    window.removeEventListener('pointerdown', handler);
+    window.removeEventListener('keydown', handler);
+    window.removeEventListener('input', handler);
+  };
+}
+
+/** Subscribe to vault lock/unlock broadcasts (session storage). */
+export function onVaultLockBroadcast(
+  cb: (unlocked: boolean, reason: string | null) => void,
+): () => void {
+  const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+    const change = changes.vaultLockBroadcast;
+    if (change?.newValue) {
+      cb(!!change.newValue.unlocked, (change.newValue.reason as string | null) ?? null);
+    }
+  };
+  chrome.storage.session.onChanged.addListener(listener);
+  return () => chrome.storage.session.onChanged.removeListener(listener);
 }
 
 export interface ProfileSummary {
@@ -71,6 +145,31 @@ export async function updateProfile(id: string, data: any): Promise<void> {
 
 export async function deleteProfile(id: string): Promise<void> {
   await send('DELETE_PROFILE', { id });
+}
+
+export async function addDocument(
+  profileId: string,
+  name: string,
+  type: string,
+  contentBase64: string,
+): Promise<void> {
+  await send('ADD_DOCUMENT', { profileId, name, type, contentBase64 });
+}
+
+export async function deleteDocument(profileId: string, index: number): Promise<void> {
+  await send('DELETE_DOCUMENT', { profileId, index });
+}
+
+export interface SupportedSite {
+  domains: string[];
+  status: string;
+  version: string;
+  capabilities: Record<string, boolean>;
+}
+
+export async function getSupportedSites(): Promise<SupportedSite[]> {
+  const r = await send('SUPPORTED_SITES');
+  return (r.sites ?? []) as SupportedSite[];
 }
 
 export async function rotatePassphrase(newPassphrase: string): Promise<void> {

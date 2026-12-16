@@ -54,14 +54,30 @@ export interface PersonalDetails {
   nameEn?: string;
   email?: string;
   phone?: string;
+  mobileConfirm?: string;
+  fatherName?: string;
+  fatherBn?: string;
+  motherName?: string;
+  motherBn?: string;
+  fatherOccupation?: string;
 }
 
 /** Identity details - sensitive; encrypted at rest */
 export interface IdentityDetails {
   nid?: string;
+  nidType?: string;
+  birthRegNo?: string;
+  passportNo?: string;
   dateOfBirth?: string;
   gender?: string;
   nationality?: string;
+  religion?: string;
+  maritalStatus?: string;
+  spouseName?: string;
+  bloodGroup?: string;
+  quota?: string;
+  quotaDetails?: string;
+  depStatus?: string;
 }
 
 /** Address details - sensitive; encrypted at rest */
@@ -77,15 +93,29 @@ export interface AddressSegment {
   district?: string;
   upazila?: string;
   postcode?: string;
+  careOf?: string;
+  post?: string;
 }
+
+/** Education level for structured records (SSC/HSC/Graduation/Masters forms). */
+export type EducationLevel = 'SSC' | 'HSC' | 'Graduation' | 'Masters' | 'Other';
 
 /** A single education record */
 export interface EducationRecord {
+  level?: EducationLevel;
   exam?: string;
   result?: string;
+  resultType?: string;
   year?: string;
   roll?: string;
   registration?: string;
+  group?: string;
+  groupOther?: string;
+  board?: string;
+  boardOther?: string;
+  institute?: string;
+  subject?: string;
+  duration?: string;
   organization?: string;
   title?: string;
   from?: string;

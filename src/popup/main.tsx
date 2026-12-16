@@ -64,6 +64,7 @@ export const Popup: React.FC = () => {
   const [, langReady] = useLanguage();
   const [initialized, setInitialized] = React.useState<boolean | null>(null);
   const [unlocked, setUnlocked] = React.useState(false);
+  const [mode, setMode] = React.useState<'convenience' | 'protected'>('protected');
   const [passphrase, setPassphrase] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -89,6 +90,7 @@ export const Popup: React.FC = () => {
       .then(async (s) => {
         setInitialized(s.initialized);
         setUnlocked(s.unlocked);
+        setMode(s.mode ?? (s.securityEnabled ? 'protected' : 'convenience'));
         if (s.unlocked) await refreshProfiles();
       })
       .catch(() => setInitialized(true));
@@ -247,6 +249,7 @@ export const Popup: React.FC = () => {
             <Icon path={I.lock} className="icon--sm" /> {translate('popup.vaultLocked')}
           </h2>
           <p className="hint">{initialized ? translate('popup.vaultLockedHint') : translate('popup.vaultCreateHint')}</p>
+          {mode === 'convenience' && <p className="hint">{translate('popup.migrateHint')}</p>}
           <label className="field-label" htmlFor="passphrase-input">{translate('popup.passphraseLabel')}</label>
           <div className="input-wrap">
             <input
@@ -295,9 +298,11 @@ export const Popup: React.FC = () => {
           <h1 className="popup__title">AbedonFill</h1>
           <p className="popup__tagline">{translate('popup.tagline')}</p>
         </div>
-        <button type="button" className="icon-btn" onClick={handleLock} aria-label={translate('opt.lockVault')}>
-          <Icon path={I.lock} className="icon--sm" /> {translate('common.lock')}
-        </button>
+        {mode === 'protected' && (
+          <button type="button" className="icon-btn" onClick={handleLock} aria-label={translate('opt.lockVault')}>
+            <Icon path={I.lock} className="icon--sm" /> {translate('common.lock')}
+          </button>
+        )}
       </header>
 
       {error && (

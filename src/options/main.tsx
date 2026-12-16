@@ -18,6 +18,8 @@ import {
   getSupportedSites,
   getSecuritySettings,
   setSecuritySettings,
+  enableProtection,
+  disableProtection,
   startActivityTracking,
   onVaultLockBroadcast,
   type ProfileSummary,
@@ -453,6 +455,8 @@ const Options: React.FC = () => {
   const [profiles, setProfiles] = React.useState<ProfileSummary[]>([]);
   const [profileQuery, setProfileQuery] = React.useState('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  /** 'none' = empty/selection state on the right; 'form' = creation or edit form. */
+  const [editorMode, setEditorMode] = React.useState<'none' | 'form'>('none');
   const [form, setForm] = React.useState<ProfileForm>(emptyForm());
   const [editorSnapshot, setEditorSnapshot] = React.useState(JSON.stringify(emptyForm()));
   const [discardOpen, setDiscardOpen] = React.useState(false);
@@ -465,6 +469,10 @@ const Options: React.FC = () => {
   const [pendingRestore, setPendingRestore] = React.useState<{ fileName: string; manifest: any } | null>(null);
   const [restoring, setRestoring] = React.useState(false);
   const [secOffConfirm, setSecOffConfirm] = React.useState(false);
+  const [securityEnabled, setSecurityEnabled] = React.useState(false);
+  const [protectedFormOpen, setProtectedFormOpen] = React.useState(false);
+  const [protPass, setProtPass] = React.useState('');
+  const [protConfirm, setProtConfirm] = React.useState('');
   const [recoveryConfirm, setRecoveryConfirm] = React.useState(false);
   const [rotating, setRotating] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -520,7 +528,11 @@ const Options: React.FC = () => {
   }, [refreshProfiles]);
 
   const refreshSecurity = React.useCallback(async () => {
-    try { setSecSettings(await getSecuritySettings()); } catch { /* worker unavailable */ }
+    try {
+      const s = await getSecuritySettings();
+      setSecSettings(s);
+      setSecurityEnabled(s.enabled);
+    } catch { /* worker unavailable */ }
   }, []);
 
   React.useEffect(() => {
@@ -545,9 +557,11 @@ const Options: React.FC = () => {
       .then(async (s) => {
         setInitialized(s.initialized);
         setUnlocked(s.unlocked);
+        setSecurityEnabled(s.securityEnabled === true || s.mode === 'protected');
         if (s.unlocked) {
           await refreshProfiles();
           void refreshSites();
+          void refreshSecurity();
         }
       })
       .catch(() => setInitialized(true));
@@ -611,9 +625,20 @@ const Options: React.FC = () => {
     setEditingId(null);
     setForm(blank);
     setEditorSnapshot(JSON.stringify(blank));
+    setEditorMode('form');
     setError('');
     setStatus('');
   };
+
+  /** Leave the form and return to the empty/selection state (guarded when dirty). */
+  const closeEditor = () => guardDirty(() => {
+    const blank = emptyForm();
+    setEditingId(null);
+    setForm(blank);
+    setEditorSnapshot(JSON.stringify(blank));
+    setEditorMode('none');
+    setError('');
+  });
 
   const startNew = () => guardDirty(applyNew);
 
@@ -641,6 +666,7 @@ const Options: React.FC = () => {
       setEditingId(id);
       setForm(loaded);
       setEditorSnapshot(JSON.stringify(loaded));
+      setEditorMode('form');
     } catch (e) {
       setError((e as Error).message);
     }
@@ -685,11 +711,14 @@ const Options: React.FC = () => {
         setForm(nextForm);
         setStatus(translatef('pr.statusUpdated', fresh.label));
       } else {
-        await createProfile(label, data as any);
-        setStatus(translatef('pr.statusCreated', label));
-        nextForm = emptyForm();
+        const id = await createProfile(label, data as any);
+        // Select the newly created profile (same behavior as clicking it).
+        const fresh = await getProfile(id);
+        nextForm = profileToForm(fresh);
         setForm(nextForm);
-        setEditingId(null);
+        setEditingId(id);
+        setEditorMode('form');
+        setStatus(translatef('pr.statusCreated', fresh.label));
       }
       setEditorSnapshot(JSON.stringify(nextForm));
       await refreshProfiles();
@@ -737,6 +766,7 @@ const Options: React.FC = () => {
         setEditingId(null);
         setForm(blank);
         setEditorSnapshot(JSON.stringify(blank));
+        setEditorMode('none');
       }
       setDeleteTarget(null);
       await refreshProfiles();
@@ -748,17 +778,41 @@ const Options: React.FC = () => {
     }
   };
 
-  const handleToggleSecurity = async (enabled: boolean) => {
+  const requestModeChange = (mode: 'convenience' | 'protected') => {
+    setError('');
+    setStatus('');
+    if (mode === 'protected') {
+      if (!secSettings?.enabled) setProtectedFormOpen(true);
+    } else {
+      setProtectedFormOpen(false);
+      if (secSettings?.enabled) setSecOffConfirm(true); // explicit confirmation
+    }
+  };
+
+  const handleEnableProtection = async () => {
+    setError('');
+    setStatus('');
+    if (protPass.length < 8) { setError(translate('sec.errShort')); return; }
+    if (protPass !== protConfirm) { setError(translate('sec.errMismatch')); return; }
+    try {
+      await enableProtection(protPass);
+      setProtPass('');
+      setProtConfirm('');
+      setProtectedFormOpen(false);
+      await refreshSecurity();
+      setStatus(translate('sec.statusProtectedOn'));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const handleDisableProtection = async () => {
     setError('');
     setStatus('');
     try {
-      const updated = await setSecuritySettings({ enabled });
-      setSecSettings(await getSecuritySettings().catch(() => updated));
-      setStatus(
-        enabled
-          ? translate('sec.statusOn')
-          : translate('sec.statusOff'),
-      );
+      await disableProtection();
+      await refreshSecurity();
+      setStatus(translate('sec.statusConvenienceOn'));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -786,7 +840,7 @@ const Options: React.FC = () => {
     try {
       await setSecuritySettings({ autoLockMinutes: minutes });
       setSecSettings(await getSecuritySettings().catch(() => null));
-      setStatus(`Auto-lock set to ${minutes} minutes of inactivity.`);
+      setStatus(translatef('sec.statusMinutes', String(minutes)));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -825,7 +879,7 @@ const Options: React.FC = () => {
     setError('');
     setStatus('');
     try {
-      const json = await exportBackupJson();
+      const json = await exportBackupJson(backupPassphrase || undefined);
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -993,6 +1047,7 @@ const Options: React.FC = () => {
           <h1 className="card-title">{initialized ? translate('opt.gateUnlockTitle') : translate('opt.gateCreateTitle')}</h1>
           <p className="card-sub">
             {initialized ? translate('opt.gateUnlockHint') : translate('opt.gateCreateHint')}
+            {!securityEnabled && ' ' + translate('opt.gateMigrateHint')}
           </p>
           <div className="field">
             <label htmlFor="unlock-pass">{translate('popup.passphraseLabel')}</label>
@@ -1292,9 +1347,11 @@ const Options: React.FC = () => {
             <span className="search-icon"><Icon path={I.search} className="icon--sm" /></span>
             <input className="input search-input" type="search" placeholder={translate('pr.searchPlaceholder')} value={profileQuery} onChange={(e) => setProfileQuery(e.target.value)} aria-label={translate('pr.searchAria')} />
           </div>
-          <button type="button" className="btn btn--primary" style={{ width: '100%', marginBottom: 12 }} onClick={startNew}>
-            <Icon path={I.plus} className="icon--sm" />{translate('pr.newProfile')}
-          </button>
+          {profiles.length > 0 && (
+            <button type="button" className="btn btn--primary" style={{ width: '100%', marginBottom: 12 }} onClick={startNew}>
+              <Icon path={I.plus} className="icon--sm" />{translate('pr.newProfile')}
+            </button>
+          )}
           {profiles.length === 0 && <p className="hint">{translate('pr.empty')}</p>}
           {filteredProfiles.length === 0 && profiles.length > 0 && <p className="hint">{translate('pr.noMatch')}</p>}
           <div className="stack">
@@ -1331,32 +1388,49 @@ const Options: React.FC = () => {
           </div>
         </div>
 
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="editor-head">
-            <div style={{ minWidth: 0 }}>
-              <h2 className="card-title" style={{ margin: 0 }}>
-                {editingId ? translate('pr.editHeading') : translate('pr.newHeading')}
-                {editingId && selectedProfileLabel && (
-                  <span className="tag tag--ok" style={{ marginLeft: 8, verticalAlign: 'middle' }}>{selectedProfileLabel}</span>
-                )}
-              </h2>
-              <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? translate('pr.editSub') : translate('pr.newSub')}</p>
+        {editorMode === 'form' ? (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="editor-head">
+              <div style={{ minWidth: 0 }}>
+                <h2 className="card-title" style={{ margin: 0 }}>
+                  {editingId ? translate('pr.editHeading') : translate('pr.newHeading')}
+                  {editingId && selectedProfileLabel && (
+                    <span className="tag tag--ok" style={{ marginLeft: 8, verticalAlign: 'middle' }}>{selectedProfileLabel}</span>
+                  )}
+                </h2>
+                <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? translate('pr.editSub') : translate('pr.newSub')}</p>
+              </div>
+              <button type="button" className="btn btn--primary editor-head__save" onClick={() => void handleSave()} disabled={saving}>
+                {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
+                {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
+              </button>
             </div>
-            <button type="button" className="btn btn--primary editor-head__save" onClick={() => void handleSave()} disabled={saving}>
-              {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
-              {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
+            {profileFormFields}
+            <div className="btn-row">
+              <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving}>
+                {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
+                {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
+              </button>
+              <button type="button" className="btn btn--secondary" onClick={closeEditor}>{translate('common.cancel')}</button>
+              <span className="hint">{translate('pr.requiredNote')}</span>
+            </div>
+          </div>
+        ) : profiles.length === 0 ? (
+          <div className="card profiles-empty">
+            <span className="profiles-empty__icon" aria-hidden="true"><Icon path={I.user} className="icon--lg" /></span>
+            <h2 className="card-title" style={{ margin: 0 }}>{translate('pr.emptyTitle')}</h2>
+            <p className="card-sub" style={{ maxWidth: 380, margin: 0 }}>{translate('pr.emptyText')}</p>
+            <button type="button" className="btn btn--primary" onClick={startNew} style={{ marginTop: 6 }}>
+              <Icon path={I.plus} className="icon--sm" />{translate('pr.newProfile')}
             </button>
           </div>
-          {profileFormFields}
-          <div className="btn-row">
-            <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving}>
-              {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
-              {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
-            </button>
-            <button type="button" className="btn btn--secondary" onClick={() => guardDirty(applyNew)}>{translate('pr.clearForm')}</button>
-            <span className="hint">{translate('pr.requiredNote')}</span>
+        ) : (
+          <div className="card profiles-empty">
+            <span className="profiles-empty__icon" aria-hidden="true"><Icon path={I.user} className="icon--lg" /></span>
+            <h2 className="card-title" style={{ margin: 0 }}>{translate('pr.selectTitle')}</h2>
+            <p className="card-sub" style={{ maxWidth: 380, margin: 0 }}>{translate('pr.selectText')}</p>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -1429,37 +1503,68 @@ const Options: React.FC = () => {
       </header>
       <div className="card">
         <h2 className="card-title">{translate('sec.statusTitle')}</h2>
-        <p className="card-sub">
-          {translatef('sec.statusUnlocked', String(profiles.length))}
-          {secSettings?.enabled && secSettings.autoLockEnabled && secSettings.deadline
-            ? ` · ` + translatef('sec.autoLockAt', new Date(secSettings.deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
-            : ''}
-        </p>
-        <div className="btn-row">
-          <button type="button" className="btn btn--secondary" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('sec.lockNow')}</button>
-        </div>
+        {securityEnabled ? (
+          <>
+            <p className="card-sub">
+              <span className="tag tag--ok">{translate('sec.modeProtectedTitle')}</span>{' '}
+              {translatef('sec.statusUnlocked', String(profiles.length))}
+              {secSettings?.autoLockEnabled && secSettings.deadline
+                ? ` · ` + translatef('sec.autoLockAt', new Date(secSettings.deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+                : ''}
+            </p>
+            <div className="btn-row">
+              <button type="button" className="btn btn--secondary" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('sec.lockNow')}</button>
+            </div>
+          </>
+        ) : (
+          <p className="card-sub" style={{ margin: 0 }}>
+            <span className="tag tag--ok">{translate('sec.modeConvenienceTitle')}</span>{' '}
+            {translate('sec.convenienceStatus')}
+          </p>
+        )}
       </div>
 
       <div className="card">
-        <h2 className="card-title">{translate('sec.toggleTitle')}</h2>
+        <h2 className="card-title">{translate('sec.modeTitle')}</h2>
         <p className="card-sub">
-          {secSettings?.enabled ? translate('sec.toggleOnDesc') : translate('sec.toggleOffDesc')}
+          {securityEnabled ? translate('sec.modeProtectedDesc') : translate('sec.modeConvenienceDesc')}
         </p>
-        <label className="check-row" style={{ fontSize: 14.5, fontWeight: 650, marginBottom: 12 }}>
-          <input
-            type="checkbox"
-            checked={!!secSettings?.enabled}
-            onChange={(e) => { if (e.target.checked) void handleToggleSecurity(true); else if (secSettings?.enabled) setSecOffConfirm(true); }}
-            aria-label={translate('sec.enableLabel')}
-          />
-          {translate('sec.enableLabel')}
-          <span className={`tag ${secSettings?.enabled ? 'tag--ok' : 'tag--muted'}`} aria-live="polite">
-            {secSettings?.enabled ? 'ON' : 'OFF'}
-          </span>
-        </label>
-        <p className="hint" style={{ marginTop: 10 }}>
-          {translate('sec.toggleNote')}
-        </p>
+        <div className="radio-cards" role="radiogroup" aria-label={translate('sec.modeTitle')}>
+          <label className="radio-card">
+            <input type="radio" name="vault-mode" checked={!securityEnabled} onChange={() => requestModeChange('convenience')} />
+            <span>
+              <span className="radio-card__title">{translate('sec.modeConvenienceTitle')}</span>
+              <span className="radio-card__text" style={{ display: 'block' }}>{translate('sec.modeConvenienceText')}</span>
+            </span>
+          </label>
+          <label className="radio-card">
+            <input type="radio" name="vault-mode" checked={securityEnabled} onChange={() => requestModeChange('protected')} />
+            <span>
+              <span className="radio-card__title">{translate('sec.modeProtectedTitle')}</span>
+              <span className="radio-card__text" style={{ display: 'block' }}>{translate('sec.modeProtectedText')}</span>
+            </span>
+          </label>
+        </div>
+        {!securityEnabled && protectedFormOpen && (
+          <>
+            <div className="form-grid" style={{ marginTop: 14 }}>
+              <Field label={translate('sec.newPass')} hint={translate('sec.protectedPassHint')}>
+                <input className="input" type="password" value={protPass} onChange={(e) => setProtPass(e.target.value)} autoComplete="new-password" />
+              </Field>
+              <Field label={translate('sec.confirmPass')}>
+                <input className="input" type="password" value={protConfirm} onChange={(e) => setProtConfirm(e.target.value)} autoComplete="new-password" />
+              </Field>
+            </div>
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button type="button" className="btn btn--primary" onClick={() => void handleEnableProtection()} disabled={!protPass || !protConfirm}>
+                <Icon path={I.shield} className="icon--sm" />{translate('sec.enableProtectedBtn')}
+              </button>
+              <button type="button" className="btn btn--secondary" onClick={() => { setProtectedFormOpen(false); setProtPass(''); setProtConfirm(''); }}>
+                {translate('common.cancel')}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="card">
@@ -1473,6 +1578,7 @@ const Options: React.FC = () => {
             checked={!!secSettings?.autoLockEnabled}
             onChange={(e) => handleAutoLockToggle(e.target.checked)}
             aria-label={translate('sec.autoLabel')}
+            disabled={!securityEnabled}
           />
           {translate('sec.autoLabel')}
           <span className={`tag ${secSettings?.autoLockEnabled ? 'tag--ok' : 'tag--muted'}`} aria-live="polite">
@@ -1496,9 +1602,10 @@ const Options: React.FC = () => {
           </div>
         )}
         <p className="hint" style={{ marginTop: 10 }}>
-          {translate('sec.autoNote')}
+          {securityEnabled ? translate('sec.autoNote') : translate('sec.autoInactive')}
         </p>
       </div>
+      {securityEnabled && (
       <div className="card">
         <h2 className="card-title">{translate('sec.rotateTitle')}</h2>
         <p className="card-sub">{translate('sec.rotateSub')}</p>
@@ -1510,6 +1617,7 @@ const Options: React.FC = () => {
           <button type="button" className="btn btn--primary" onClick={handleRotate} disabled={rotating || !newPassphrase || !confirmPassphrase}>{translate('sec.changeBtn')}</button>
         </div>
       </div>
+      )}
       <div className="card">
         <h2 className="card-title">{translate('sec.recoveryTitle')}</h2>
         <p className="card-sub">
@@ -1742,9 +1850,11 @@ const Options: React.FC = () => {
             <span className="dot dot--on" aria-hidden="true" />
             <span className="vault-mini__text">{translate('opt.vaultUnlocked')}</span>
           </div>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}>
-            <Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}
-          </button>
+          {securityEnabled && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}>
+              <Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1819,7 +1929,7 @@ const Options: React.FC = () => {
         message={translate('dlg.secOffMsg')}
         confirmLabel={translate('dlg.secOffBtn')}
         danger
-        onConfirm={async () => { setSecOffConfirm(false); await handleToggleSecurity(false); }}
+        onConfirm={async () => { setSecOffConfirm(false); await handleDisableProtection(); }}
         onCancel={() => setSecOffConfirm(false)}
       />
 

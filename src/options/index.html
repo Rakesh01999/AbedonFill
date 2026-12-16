@@ -220,6 +220,16 @@
       /* Editor header: title/selection on the left, primary Save within reach on the right. */
       .editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
       .editor-head__save { margin-left: auto; flex: 0 0 auto; }
+      /* Quiet, intentional empty states for the editor column */
+      .profiles-empty {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; text-align: center; padding: 36px 20px; min-height: 280px;
+      }
+      .profiles-empty__icon {
+        width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+        background: var(--color-primary-soft); color: var(--color-primary);
+        border: 1px solid #BBF7D0; margin-bottom: 4px;
+      }
       .repeat-block { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--color-secondary); }
       .repeat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
       .repeat-head__title { font-size: 13px; font-weight: 700; }

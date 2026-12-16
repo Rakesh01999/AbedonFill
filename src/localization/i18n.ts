@@ -173,6 +173,9 @@ const catalog: Record<string, { en: string; bn: string }> = {
   /* ---------------- options: shared/nav/gate ---------------- */
   'opt.brandSub': { en: 'Job application autofill', bn: 'চাকরির আবেদন অটোফিল' },
   'opt.navAria': { en: 'Main', bn: 'প্রধান' },
+  'opt.navMenu': { en: 'Menu', bn: 'মেনু' },
+  'pr.selectProfileAria': { en: 'Select this profile for editing', bn: 'সম্পাদনার জন্য এই প্রোফাইলটি নির্বাচন করুন' },
+  'pr.selectedTag': { en: 'Selected', bn: 'নির্বাচিত' },
   'opt.vaultUnlocked': { en: 'Vault unlocked', bn: 'ভল্ট আনলক করা আছে' },
   'opt.lockVault': { en: 'Lock vault', bn: 'ভল্ট লক করুন' },
   'opt.navOverview': { en: 'Overview', bn: 'সারসংক্ষেপ' },

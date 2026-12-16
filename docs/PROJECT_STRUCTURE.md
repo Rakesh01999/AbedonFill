@@ -1,0 +1,118 @@
+# AbedonFill — Project Structure (as-built)
+
+Verified against the working tree on 2026-12-16. This describes what exists in
+code today, not the design intent in `docs/PRD.md` (requirements) or the
+reference analyses under `docs/reference-analysis/`.
+
+## Directory tree
+
+```
+AbedonFill/
+├── manifest.json                  # MV3 manifest (source; CRXJS rewrites it into dist/)
+├── package.json / package-lock.json
+├── vite.config.ts                 # Vite + @crxjs/vite-plugin + vite-tsconfig-paths
+├── tsconfig.json                  # strict TS, noEmit, "@/*" -> "src/*"
+├── vitest.config.ts / vitest.setup.ts
+├── playwright.config.ts
+├── tailwind.config.cjs            # v3-style config; see "Known mismatches"
+├── LICENSE                        # MIT — do not modify
+├── AGENTS.md                      # local-only dev instructions (gitignored)
+├── dist/                          # GENERATED build output (gitignored; see DEVELOPMENT_WORKFLOW.md)
+│   ├── manifest.json              # CRXJS-transformed (service_worker -> service-worker-loader.js)
+│   ├── service-worker-loader.js
+│   ├── assets/*.js                # hashed bundles (popup, options, service worker, shared chunks)
+│   └── src/{popup,options,sidepanel}/index.html
+├── docs/
+│   ├── PROJECT_STRUCTURE.md       # this file
+│   ├── ARCHITECTURE.md            # as-built architecture (replaces the earlier "Proposed" draft)
+│   ├── DEVELOPMENT_WORKFLOW.md
+│   ├── PRD.md / TASKS.md / SECURITY.md / BACKUP-RESTORE.md / SUPPORTED-SITES.md
+│   ├── PRIVACY.md                 # Privacy Policy — do not modify casually
+│   ├── REFERENCE_IMPLEMENTATION_MAP.md
+│   ├── AbedonFill_Detailed_Requirements_BN.docx
+│   └── reference-analysis/        # notes on habib-sir/Autofill-Job-apply and mohifullstack/auto-fill-v1
+├── src/
+│   ├── background/service-worker.ts
+│   ├── content/content-script.ts, writer.ts
+│   ├── popup/index.html, main.tsx
+│   ├── options/index.html, main.tsx
+│   ├── sidepanel/index.html, main.tsx
+│   ├── autofill/
+│   │   ├── detection/inspector.ts
+│   │   ├── matching/alias-dictionary.ts, matcher.ts, confidence.ts
+│   │   ├── engine/fill-plan.ts
+│   │   └── adapters/adapter.ts, registry.ts, teletalk/{teletalk.adapter.ts, teletalk-mapping.ts}
+│   ├── core/
+│   │   ├── crypto/crypto.ts
+│   │   ├── database/dexie.ts
+│   │   ├── vault/canonical-schema.ts
+│   │   ├── repositories/profiles.ts, education.ts, experience.ts, documents.ts
+│   │   ├── backup/export.ts
+│   │   └── errors.ts
+│   └── localization/i18n.ts, cv-import.ts, bd-reference-data.ts
+├── tests/
+│   ├── unit/...                   # 16 files, run by Vitest (happy-dom)
+│   └── e2e/...                    # 3 files, run by Playwright (excluded from Vitest)
+└── node_modules/                  # gitignored dependencies (~198 MB; not documented file-by-file)
+```
+
+## Root files
+
+| File | Responsibility |
+|---|---|
+| `manifest.json` | MV3 definition: popup/options/side-panel entry points, background service worker (TS source path, transformed by CRXJS at build), permissions `storage, activeTab, sidePanel, scripting`, `host_permissions: []`. No icons, no `content_scripts`, no `web_accessible_resources`. |
+| `vite.config.ts` | CRXJS plugin fed with `manifest.json`; `vite-tsconfig-paths` resolves `@/*`; build output `dist/` (`emptyOutDir: true`); Rollup inputs are popup + options entries (side panel and service worker come from the manifest via CRXJS). Also contains an SCSS `additionalData` pointing at `src/index.css`, which does not exist (inert — no SCSS is imported). |
+| `tsconfig.json` | `strict`, `noEmit: true`, `jsx: react-jsx`, path alias `@/* -> src/*`, includes only `src/**`. |
+| `package.json` | Scripts: `dev`, `build` (`tsc && vite build`), `preview`, `test` (`vitest run`). No `typecheck` or Playwright script. |
+| `tailwind.config.cjs` | Legacy v3-style Tailwind config. Tailwind v4 is installed, but no PostCSS config, no `@tailwind` directives, and no CSS imports exist — styling is hand-written inline CSS in the HTML files (see ARCHITECTURE.md §6). Treat as vestigial. |
+| `vitest.config.ts` / `vitest.setup.ts` | Unit-test environment `happy-dom`, setup file fakes IndexedDB (Dexie) and `chrome.*`; excludes `tests/e2e/**`; configures its own `@` alias to `/src`. |
+| `playwright.config.ts` | `testDir: tests/e2e`, single Chromium/Desktop Chrome project, `baseURL http://localhost`. |
+| `.gitignore` | Excludes `node_modules/`, `dist/`, test outputs, local AI-tool state (`.kilo/`, `.puku-cli/`), and `AGENTS.md` itself. |
+
+## `src/` responsibilities
+
+### Extension contexts
+- `background/service-worker.ts` — MV3 service worker. Logs install; handles three runtime messages (`INJECT_AND_INSPECT`, `GET_FILL_PLAN`, `EXECUTE_FILL_APPROVED`) by dynamically importing matcher/adapter/fill-plan/profiles modules; injects the content script via `chrome.scripting.executeScript({ files: ['assets/content.js'], world: 'ISOLATED' })`. **Known gap:** no UI code currently sends these messages, and the built `dist/` contains no `assets/content.js` (see ARCHITECTURE.md §7), so the inspect/fill path is not reachable end-to-end today.
+- `content/content-script.ts` — Page-side listener (guarded by `window.__ABEDON_READY__` against double injection). `INSPECT_PAGE` → `inspectPage()`; `EXECUTE_FILL` / `EXECUTE_FILL_APPROVED` → `writeFillPlan()`. Never touches the vault.
+- `content/writer.ts` — Writes values to DOM fields (lookup by `domId`, then `name`, then label/placeholder, then `id`); skips hidden/disabled/read-only fields, refuses to overwrite a non-empty existing value, sets the `value` attribute and dispatches bubbling `input`/`change` events. Only `Confirmed` plan entries are written; `Needs review` and `Skipped` are counted and skipped. Never submits forms.
+
+### UI entry points (React 19, `createRoot`)
+- `popup/main.tsx` + `index.html` — Toolbar popup: vault locked/unlocked status, passphrase field with show/hide toggle, "Open Options" button. **Placeholder defect:** on mount it calls `createVault('password1','password1')` then `unlockVault('password1')`, and the Unlock button calls `handleUnlock('test')` instead of the typed value. Do not rely on this flow as a security model.
+- `options/main.tsx` + `index.html` — Full-page options: language radios, profile info, and tab renderers for General/Vault/Backup/Recovery. **Known gaps:** the tab state is never changed (`void setTab`, no tab buttons in the JSX), so only the General tab is reachable; buttons (Export/Import, backup, recovery phrase) are non-functional placeholders; on mount it also auto-creates/unlocks with `'password1'`.
+- `sidepanel/main.tsx` + `index.html` — Static 320px placeholder ("Side Panel", an "Inspect Page" button with no handler, inline styles only). Not yet wired to the background worker.
+
+### Autofill engine (`src/autofill/`)
+- `detection/inspector.ts` — `inspectPage()` walks `input, textarea, select`, skipping hidden/disabled; resolves labels (`label[for]`, wrapping `<label>`, `aria-label`, `aria-labelledby`, preceding text node, `fieldset/legend`); consolidates same-name radio groups; captures checkboxes, file inputs, and select options; emits `FieldDescriptor[]` with a stable base64 id derived from tag/name/id/placeholder. Also exports `handleDynamicDropdowns()` and `handleRepeatedSections()` helpers that are **not called** by the content script.
+- `matching/alias-dictionary.ts` — Versioned (`1.0.0`) English/Bangla label → canonical-field dictionary; `normalizeLabel()` (NFC, whitespace-collapse, lowercase, strip quotes). Note: known normalized-alias collisions exist (failing tests).
+- `matching/matcher.ts` — `matchField()`/`matchAllFields()`; exact normalized alias match gives confidence `1.0`, otherwise `0.8`; multiple canonicals per label → `ambiguous: true`. Matching uses the label only (the `name` attribute is not matched, despite the `source: 'name'` type).
+- `matching/confidence.ts` — Alternative classifier (`classifyCandidate`) with sensitive-field and hard-skip (password/captcha/otp/payment/login/verify) logic. **Currently unused** — the service worker uses `fill-plan.ts`'s own classifier instead.
+- `engine/fill-plan.ts` — `generateFillPlan()` maps candidates to `FillPlanEntry[]` (`Confirmed` / `Needs review` / `Skipped`, plus a `mask` flag for sensitive values) using its own thresholds; `determineFillAction()` returns `auto-fill`, `preview`, or `skip`. Canonical field set here is a subset (personal/address/education/experience basics) handled by internal `getLabel`/`getValue` switches.
+- `adapters/adapter.ts` — `BaseAdapter` interface (support status, domains, capabilities, `enhanceMatchCandidate`, `injectFillValue`).
+- `adapters/registry.ts` — Domain → adapter map (exact, then suffix match); registers only `TeletalkAdapter` for `teletalk.gov.bd` / `www.teletalk.gov.bd`.
+- `adapters/teletalk/teletalk.adapter.ts` — Declares `supported`, capabilities `{repeatedSections, dependentDropdowns, customDatePicker: true; fileUpload, captchaOtp: false}`; `enhanceMatchCandidate` swaps in Teletalk form aliases (e.g. `ssc_exam`, `other_exp[0][value]`); `injectFillValue` writes by domId/name/aria-label — currently **not called** by the writer.
+- `adapters/teletalk/teletalk-mapping.ts` — Static `TELETALK_EXACT_FIELD_MAP` (Teletalk `name` attribute → canonical field) plus `resolveTeletalkFieldKey()`; **not imported anywhere**. `isTeletalkHostname()` exists but only returns true for localhost/`run.app` hosts — do not use it for production domain checks.
+
+### Core / vault (`src/core/`)
+- `vault/canonical-schema.ts` — Canonical types: `ProfileRecord` (id, sessionVersion, schemaVersion, label, timestamps, `data`), `ProfileData` (personal, identity, address, education[], experience[], skills, documents[], customFields), `DocumentRecord` (base64 `encryptedBlob`/`iv`/`salt`), `EncryptionMetadata`.
+- `crypto/crypto.ts` — WebCrypto primitives: `deriveKey()` (PBKDF2 default, 100 000 iterations, SHA-256, AES-GCM-256; an `argon2id` option exists in types/params but passes the literal name `'Argon2id'` to `crypto.subtle`, which browsers do not support — treat as unimplemented), `encryptString`/`decryptString` (AES-GCM, random 12-byte IV, base64 `encryptedBlob` + `iv`), per-field-set and per-record encrypt/decrypt for profiles, recovery-share generation/zeroization.
+- `database/dexie.ts` — Dexie DB `AbedonFillVault`, version 1, stores `profiles, vault, education, experience, documents` (all keyed by `id`, no indexes). `isValidProfile()` is a hand-written runtime shape check (comment notes no Zod). The `education`/`experience`/`documents` stores exist but records are actually embedded inside the profile record.
+- `repositories/profiles.ts` (~32 KB, the largest module) — `ProfilesRepository`: vault lifecycle (`initialize`/`unlock`/`unlockVault`/`createVault`, verifier blob, salt normalization for legacy formats, `lock`, session expiry check) and profile CRUD (`create`, `read`, `update`, `delete`, `list`, `getCurrent`), JSON export/import (`exportProfileJson` returns **decrypted plaintext JSON**; `importProfileJson` re-encrypts on store), `rotateKey`, and recovery-key APIs (`generateAndStoreRecoveryKey`, `recoverWithShares`, …). Vault key and lock state are **in-memory per JS context** — each extension page/service worker has its own instance. **Placeholder defect:** `create()` falls back to `initialize('default-password')` when no key is set.
+- `repositories/education.ts` / `experience.ts` / `documents.ts` — Index-based CRUD that loads the parent profile via `ProfilesRepository`, mutates the embedded array, and writes it back (re-encrypting through `update()`). Documents are stored as pre-encrypted blobs supplied by the caller.
+- `backup/export.ts` — Encrypted backup file format: `exportBackup()` builds a JSON `BackupManifest` (schemaVersion 1, KDF salt, per-profile `EncryptedProfileData`); `saveBackupFile()` downloads it as `abedonfill-backup-<date>.json` via a Blob link; `restoreBackup()` validates schema version, decrypts with the supplied passphrase, and re-creates profiles through the repository. This module (and its duplicated error classes) is **not imported by any UI** yet. `profiles.ts`'s plaintext JSON export is a separate, simpler path.
+- `errors.ts` — `WrongPassphraseError`, `CorruptedDataError`, `IncompatibleSchemaError`, `InvalidBackupError`, `BackupError`, `RestoreError`. `backup/export.ts` re-declares its own copies of the first four — import from `core/errors.ts` for new code.
+
+### Localization (`src/localization/`) — present but not wired into the UI
+- `i18n.ts` — `en`/`bn` catalog, `translate()`/`translatef()`, language persisted via `chrome.storage.local` (`language` key). No component imports it yet; popup/options strings are hard-coded English.
+- `bd-reference-data.ts` — Static BD divisions/districts/upazilas/postcodes, education boards, degree/result types. Not imported anywhere.
+- `cv-import.ts` — CV/OCR framework types and validators (`validateCvField`, `mapOcrEducation/Experience`); `importCvPdf()` is a skeleton returning empty results (no OCR engine integrated).
+
+## Tests
+
+- `tests/unit/autofill/…` — inspector, fill-plan, alias dictionary (+integration), confidence integration, AFE integration.
+- `tests/unit/crypto/crypto-test.test.ts`, `tests/unit/vault/…` (integration, regression, init, IndexedDB mock, and several `debug*` files), `tests/unit/options/vault-ui.test.ts` + `vault-state-sync.test.ts`.
+- `tests/e2e/…` — Playwright browser tests: WebCrypto in Chromium, Teletalk adapter enhancement, backup/restore concept check via persistent context.
+- Known test-health issues: `vault-ui.test.ts` imports `@testing-library/react`, which is not in `package.json`/installed; alias-dictionary tests currently fail on collisions/canonical coverage. See DEVELOPMENT_WORKFLOW.md.
+
+## Runtime assets
+
+There are no icon/image/font assets in the repo. The manifest declares no icons (Chrome shows a default). HTML entry points carry all CSS inline in `<style>` blocks; fonts reference `Inter` with system fallbacks but no webfont is loaded.

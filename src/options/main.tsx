@@ -53,6 +53,7 @@ const I = {
   alert: (<><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>),
   chevron: (<><path d="m6 9 6 6 6-6" /></>),
   x: (<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>),
+  menu: (<><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></>),
   panel: (<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></>),
   eye: (<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>),
   eyeOff: (<><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a2.13 2.13 0 0 1 1.72-1.1" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><path d="M1 1l22 22" /></>),
@@ -455,6 +456,7 @@ const Options: React.FC = () => {
   const [form, setForm] = React.useState<ProfileForm>(emptyForm());
   const [editorSnapshot, setEditorSnapshot] = React.useState(JSON.stringify(emptyForm()));
   const [discardOpen, setDiscardOpen] = React.useState(false);
+  const [navOpen, setNavOpen] = React.useState(false);
   const pendingActionRef = React.useRef<(() => void) | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<ProfileSummary | null>(null);
   const [deleting, setDeleting] = React.useState(false);
@@ -556,6 +558,7 @@ const Options: React.FC = () => {
   }, [docProfileId, refreshDocs]);
 
   const go = (p: Page) => {
+    setNavOpen(false); // collapse the mobile menu after navigating
     setPage(p);
     setError('');
     setStatus('');
@@ -629,12 +632,7 @@ const Options: React.FC = () => {
     else applyRemove(kind, index);
   };
 
-  const loadForEdit = async (id: string) => {
-    if (editorIsDirty()) {
-      pendingActionRef.current = () => { void loadForEdit(id); };
-      setDiscardOpen(true);
-      return;
-    }
+  const loadForEditInternal = async (id: string) => {
     setError('');
     setStatus('');
     try {
@@ -646,6 +644,17 @@ const Options: React.FC = () => {
     } catch (e) {
       setError((e as Error).message);
     }
+  };
+
+  const loadForEdit = async (id: string) => {
+    if (editorIsDirty()) {
+      // Store the UNGUARDED action: after the user confirms discarding, the
+      // action must not re-trigger the guard (state updates are async).
+      pendingActionRef.current = () => { void loadForEditInternal(id); };
+      setDiscardOpen(true);
+      return;
+    }
+    await loadForEditInternal(id);
   };
 
   const handleSave = async (): Promise<boolean> => {
@@ -666,8 +675,15 @@ const Options: React.FC = () => {
       const data = formToProfileData(form);
       let nextForm = form;
       if (editingId) {
-        await updateProfile(editingId, data as any);
-        setStatus(translatef('pr.statusUpdated', label));
+        // Label updates go to the SAME record (same id) — never a new profile.
+        await updateProfile(editingId, data as any, label);
+        // Re-sync the editor from the PERSISTED record (the repository may
+        // normalize the label, e.g. trim or fall back to the full name when
+        // the field was cleared) so the form never shows a stale value.
+        const fresh = await getProfile(editingId);
+        nextForm = { ...form, label: fresh.label };
+        setForm(nextForm);
+        setStatus(translatef('pr.statusUpdated', fresh.label));
       } else {
         await createProfile(label, data as any);
         setStatus(translatef('pr.statusCreated', label));
@@ -677,6 +693,16 @@ const Options: React.FC = () => {
       }
       setEditorSnapshot(JSON.stringify(nextForm));
       await refreshProfiles();
+      // If an active search no longer matches the saved label, clear it so the
+      // updated profile stays visible in the list instead of silently missing.
+      if (profileQuery.trim()) {
+        const q = profileQuery.trim().toLowerCase();
+        const stillMatches =
+          nextForm.label.toLowerCase().includes(q) ||
+          nextForm.fullName.toLowerCase().includes(q) ||
+          nextForm.mobile.includes(q);
+        if (!stillMatches) setProfileQuery('');
+      }
       return true;
     } catch (e) {
       setError((e as Error).message);
@@ -888,6 +914,10 @@ const Options: React.FC = () => {
     await setLanguage(lang);
     setStatus(translate(lang === 'bn' ? 'lang.savedBn' : 'lang.savedEn'));
   };
+
+  // Persisted label of the profile currently loaded in the editor (the form's
+  // own label may differ until saved).
+  const selectedProfileLabel = editingId ? profiles.find((p) => p.id === editingId)?.label ?? '' : '';
 
   const filteredProfiles = profiles.filter((p) => {
     const q = profileQuery.trim().toLowerCase();
@@ -1269,15 +1299,22 @@ const Options: React.FC = () => {
           {filteredProfiles.length === 0 && profiles.length > 0 && <p className="hint">{translate('pr.noMatch')}</p>}
           <div className="stack">
             {filteredProfiles.map((p) => (
-              <div className="profile-row" key={p.id}>
-                <div className="profile-row__meta">
-                  <div className="profile-row__name" title={p.label}>{p.label}</div>
-                  {(p.fullName || p.mobile) && (
-                    <div className="profile-row__sub" title={[p.fullName, p.mobile].filter(Boolean).join(' · ')}>
-                      {[p.fullName, p.mobile].filter(Boolean).join(' · ')}
-                    </div>
-                  )}
-                </div>
+              <div className={`profile-row${editingId === p.id ? ' profile-row--active' : ''}`} key={p.id}>
+                <button
+                  type="button"
+                  className="profile-row__select"
+                  onClick={() => loadForEdit(p.id)}
+                  aria-current={editingId === p.id ? 'true' : undefined}
+                  title={translate('pr.selectProfileAria')}
+                >
+                  <div className="profile-row__meta">
+                    <div className="profile-row__name">{p.label}</div>
+                    {(p.fullName || p.mobile) && (
+                      <div className="profile-row__sub">{[p.fullName, p.mobile].filter(Boolean).join(' · ')}</div>
+                    )}
+                  </div>
+                  {editingId === p.id && <span className="tag tag--ok">{translate('pr.selectedTag')}</span>}
+                </button>
                 <div className="profile-row__actions">
                   <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>
                     <Icon path={I.pencil} className="icon--sm" /><span className="btn__label">{translate('common.edit')}</span>
@@ -1295,9 +1332,20 @@ const Options: React.FC = () => {
         </div>
 
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div>
-            <h2 className="card-title" style={{ margin: 0 }}>{editingId ? translate('pr.editHeading') : translate('pr.newHeading')}</h2>
-            <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? translate('pr.editSub') : translate('pr.newSub')}</p>
+          <div className="editor-head">
+            <div style={{ minWidth: 0 }}>
+              <h2 className="card-title" style={{ margin: 0 }}>
+                {editingId ? translate('pr.editHeading') : translate('pr.newHeading')}
+                {editingId && selectedProfileLabel && (
+                  <span className="tag tag--ok" style={{ marginLeft: 8, verticalAlign: 'middle' }}>{selectedProfileLabel}</span>
+                )}
+              </h2>
+              <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? translate('pr.editSub') : translate('pr.newSub')}</p>
+            </div>
+            <button type="button" className="btn btn--primary editor-head__save" onClick={() => void handleSave()} disabled={saving}>
+              {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
+              {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
+            </button>
           </div>
           {profileFormFields}
           <div className="btn-row">
@@ -1649,15 +1697,34 @@ const Options: React.FC = () => {
 
   return (
     <div className="app-layout">
-      <aside className="sidebar">
+      <aside
+        className={`sidebar${navOpen ? ' sidebar--nav-open' : ''}`}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && navOpen) {
+            setNavOpen(false);
+            document.getElementById('nav-toggle')?.focus();
+          }
+        }}
+      >
         <div className="brand-row">
           <span className="brand-mark" aria-hidden="true">A</span>
           <div>
             <div className="brand-name">AbedonFill</div>
             <div className="brand-sub">{translate('opt.brandSub')}</div>
           </div>
+          <button
+            id="nav-toggle"
+            type="button"
+            className="nav-toggle"
+            aria-expanded={navOpen}
+            aria-controls="main-nav"
+            aria-label={translate('opt.navMenu')}
+            onClick={() => setNavOpen((v) => !v)}
+          >
+            <Icon path={navOpen ? I.x : I.menu} className="icon--lg" />
+          </button>
         </div>
-        <nav className="nav-list" aria-label={translate('opt.navAria')}>
+        <nav id="main-nav" className="nav-list" aria-label={translate('opt.navAria')}>
           {NAV.map((n) => (
             <button
               key={n.id}
@@ -1700,7 +1767,6 @@ const Options: React.FC = () => {
           const action = pendingActionRef.current;
           pendingActionRef.current = null;
           setDiscardOpen(false);
-          setEditorSnapshot(JSON.stringify(form)); // proceed without re-triggering the guard
           action?.();
         }}
         onCancel={() => { pendingActionRef.current = null; setDiscardOpen(false); }}

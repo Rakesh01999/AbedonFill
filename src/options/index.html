@@ -68,6 +68,13 @@
       .nav-item:hover { background: var(--color-secondary); }
       .nav-item.active { background: var(--color-primary-soft); color: var(--color-primary); font-weight: 650; }
       .nav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+      .nav-toggle {
+        display: none; place-items: center; flex: 0 0 auto;
+        width: 38px; height: 38px; border: 1px solid var(--color-border); border-radius: 9px;
+        background: #fff; color: var(--color-text); cursor: pointer;
+      }
+      .nav-toggle:hover { background: var(--color-secondary); }
+      .nav-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
       .sidebar-footer { margin-top: auto; border-top: 1px solid var(--color-border); padding: 12px 6px 0; display: flex; flex-direction: column; gap: 8px; }
       .vault-mini { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--color-text-muted); }
       .vault-mini strong { color: var(--color-text); }
@@ -186,6 +193,16 @@
         background: #fff; transition: border-color .15s ease, background .15s ease;
       }
       .profile-row:hover { border-color: var(--color-border-strong); background: var(--color-secondary); }
+      .profile-row--active,
+      .profile-row--active:hover { border-color: var(--color-primary); background: var(--color-primary-soft); }
+      /* The whole meta area is the selection control (keyboard reachable). */
+      .profile-row__select {
+        display: flex; align-items: center; gap: 8px; width: 100%;
+        padding: 0; border: none; border-radius: 6px; background: none;
+        font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0;
+      }
+      .profile-row__select:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+      .profile-row__select .profile-row__meta { flex: 1; }
       .profile-row__meta { min-width: 0; }
       .profile-row__name { font-size: 13.5px; font-weight: 650; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .profile-row__sub { font-size: 12px; line-height: 1.3; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -200,6 +217,9 @@
       }
       .profile-row__actions .icon { flex: 0 0 auto; width: 13px; height: 13px; }
       .profile-row__actions .btn__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      /* Editor header: title/selection on the left, primary Save within reach on the right. */
+      .editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .editor-head__save { margin-left: auto; flex: 0 0 auto; }
       .repeat-block { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--color-secondary); }
       .repeat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
       .repeat-head__title { font-size: 13px; font-weight: 700; }
@@ -311,10 +331,15 @@
           border-right: none; border-bottom: 1px solid var(--color-border);
         }
         .brand-sub { display: none; }
-        .nav-list { flex-direction: row; overflow-x: auto; flex: 1; padding-bottom: 2px; scrollbar-width: none; }
-        .nav-list::-webkit-scrollbar { display: none; }
-        .nav-item { width: auto; white-space: nowrap; padding: 8px 11px; }
-        .sidebar-footer { margin-top: 0; border-top: none; padding: 0; flex-direction: row; align-items: center; }
+        /* Collapsible navigation: every destination lives in a full-width
+           vertical menu opened by the hamburger; no clipped or scrolling tabs. */
+        .sidebar { flex-wrap: wrap; row-gap: 8px; }
+        .brand-row { flex: 1 1 auto; }
+        .nav-toggle { display: grid; margin-left: auto; }
+        .nav-list { display: none; order: 3; width: 100%; flex-direction: column; gap: 2px; }
+        .sidebar--nav-open .nav-list { display: flex; }
+        .nav-item { width: 100%; padding: 10px 12px; white-space: normal; }
+        .sidebar-footer { margin-top: 0; border-top: none; padding: 0; flex-direction: row; align-items: center; order: 2; }
         .vault-mini { white-space: nowrap; }
         .vault-mini .vault-mini__text { display: none; }
         .main { padding: 20px 16px 40px; }
@@ -324,7 +349,14 @@
         .custom-row { grid-template-columns: 1fr; }
         .page-head h1 { font-size: 20px; }
         .btn-row .btn { flex: 1 1 auto; }
+        .editor-head__save { width: 100%; margin-left: 0; }
         table.data th:nth-child(3), table.data td:nth-child(3) { display: none; }
+      }
+      /* Very narrow screens: keep the 3-action row on one line without
+         clipped labels (Bangla labels are the widest). */
+      @media (max-width: 380px) {
+        .profile-row__actions .btn { font-size: 11px; padding: 4px 2px; gap: 2px; }
+        .profile-row__actions .icon { width: 12px; height: 12px; }
       }
       @media (prefers-reduced-motion: reduce) {
         * { transition: none !important; animation: none !important; }

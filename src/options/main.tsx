@@ -24,7 +24,7 @@ import {
   type SupportedSite,
   type SecuritySettings,
 } from '@/shared/autofill-client';
-import { initializeLanguage, setLanguage, type Language } from '@/localization/i18n';
+import { initializeLanguage, setLanguage, translate, translatef, useLanguage, type Language } from '@/localization/i18n';
 
 type Page = 'overview' | 'profiles' | 'documents' | 'security' | 'backup' | 'autofill' | 'language' | 'privacy';
 
@@ -44,6 +44,7 @@ const I = {
   lock: (<><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>),
   search: (<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>),
   plus: (<><path d="M12 5v14" /><path d="M5 12h14" /></>),
+  pencil: (<><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></>),
   trash: (<><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></>),
   download: (<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></>),
   upload: (<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m17 8-5-5-5 5" /><path d="M12 3v12" /></>),
@@ -57,15 +58,158 @@ const I = {
   eyeOff: (<><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a2.13 2.13 0 0 1 1.72-1.1" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><path d="M1 1l22 22" /></>),
 };
 
-const NAV: { id: Page; label: string; icon: React.ReactNode }[] = [
-  { id: 'overview', label: 'Overview', icon: I.grid },
-  { id: 'profiles', label: 'Profiles', icon: I.user },
-  { id: 'documents', label: 'Documents', icon: I.file },
-  { id: 'security', label: 'Vault & security', icon: I.shield },
-  { id: 'backup', label: 'Backup & restore', icon: I.archive },
-  { id: 'autofill', label: 'Autofill & sites', icon: I.sparkles },
-  { id: 'language', label: 'Language', icon: I.globe },
-  { id: 'privacy', label: 'Privacy & about', icon: I.info },
+/* ---------- Modal & confirmation dialog (shared) ---------- */
+let modalScrollLocks = 0;
+// Stack of open modals so that, when dialogs are stacked (e.g. an editor with a
+// discard-changes confirmation on top), only the top-most one reacts to
+// Escape/Tab and its overlay blocks the one below.
+const modalStack: symbol[] = [];
+
+interface ModalProps {
+  open: boolean;
+  title: string;
+  description?: string;
+  size?: 'sm' | 'md' | 'lg';
+  /** Called for Escape, backdrop click, and the X button. Parent decides (e.g. dirty-check). */
+  onClose: () => void;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}
+
+const Modal: React.FC<ModalProps> = ({ open, title, description, size = 'md', onClose, children, footer }) => {
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+
+  React.useEffect(() => {
+    if (!open) return;
+    const token = Symbol('modal');
+    modalStack.push(token);
+    const isTopMost = () => modalStack[modalStack.length - 1] === token;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    modalScrollLocks++;
+    const prevOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+
+    const focusables = () =>
+      Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+    const panel = panelRef.current;
+    const initial = focusables()[0] ?? panel;
+    initial?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (!isTopMost()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const f = focusables();
+        if (!f.length) return;
+        const first = f[0];
+        const last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      const stackIndex = modalStack.indexOf(token);
+      if (stackIndex >= 0) modalStack.splice(stackIndex, 1);
+      modalScrollLocks = Math.max(0, modalScrollLocks - 1);
+      if (modalScrollLocks === 0) document.documentElement.style.overflow = prevOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        className={`modal-panel modal-panel--${size}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
+        <div className="modal-head">
+          <div className="modal-head__text">
+            <h2 className="modal-title" id={titleId}>{title}</h2>
+            {description && <p className="modal-desc">{description}</p>}
+          </div>
+          <button type="button" className="modal-close" onClick={onClose} aria-label={translate('dlg.close')}>
+            <Icon path={I.x} className="icon--sm" />
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+};
+
+interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ open, title, message, confirmLabel, cancelLabel, danger, busy, onConfirm, onCancel }) => (
+  <Modal open={open} title={title} size="sm" onClose={busy ? () => undefined : onCancel}
+    footer={
+      <>
+        <span className="spacer" />
+        <button type="button" className="btn btn--secondary" onClick={onCancel} disabled={busy}>{cancelLabel ?? translate('common.cancel')}</button>
+        <button type="button" className={`btn ${danger ? 'btn--danger' : 'btn--primary'}`} onClick={onConfirm} disabled={busy} autoFocus>
+          {busy ? <span className="spinner" aria-hidden="true" /> : null}
+          {confirmLabel}
+        </button>
+      </>
+    }
+  >
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+      <span className="confirm-icon" aria-hidden="true"><Icon path={danger ? I.alert : I.info} className="icon--lg" /></span>
+      <p style={{ margin: '6px 0 0', fontSize: 13.5, lineHeight: 1.55 }}>{message}</p>
+    </div>
+  </Modal>
+);
+
+// Labels stay as translation KEYS and are resolved at render time, so the
+// sidebar re-renders in the new language immediately on preference change.
+const NAV: { id: Page; labelKey: string; icon: React.ReactNode }[] = [
+  { id: 'overview', labelKey: 'opt.navOverview', icon: I.grid },
+  { id: 'profiles', labelKey: 'opt.navProfiles', icon: I.user },
+  { id: 'documents', labelKey: 'opt.navDocuments', icon: I.file },
+  { id: 'security', labelKey: 'opt.navSecurity', icon: I.shield },
+  { id: 'backup', labelKey: 'opt.navBackup', icon: I.archive },
+  { id: 'autofill', labelKey: 'opt.navAutofill', icon: I.sparkles },
+  { id: 'language', labelKey: 'opt.navLanguage', icon: I.globe },
+  { id: 'privacy', labelKey: 'opt.navPrivacy', icon: I.info },
 ];
 
 /* ---------- profile form model (complete reference field coverage) ---------- */
@@ -255,8 +399,10 @@ const SelectField = (props: {
 }) => (
   <Field label={props.label} full={props.full}>
     <select className="select" value={props.value} onChange={(e) => props.onChange(e.target.value)}>
-      <option value="">Select…</option>
-      {props.options.map((o) => <option key={o} value={o}>{o}</option>)}
+      <option value="">{translate('pr.selectPh')}</option>
+      {props.options.map((o) => (
+        <option key={o} value={o}>{OPTION_LABELS[o] ? translate(OPTION_LABELS[o]) : o}</option>
+      ))}
     </select>
   </Field>
 );
@@ -273,6 +419,13 @@ const Accordion: React.FC<{ title: string; icon: React.ReactNode; defaultOpen?: 
   </details>
 );
 
+const OPTION_LABELS: Record<string, string> = {
+  Male: 'pr.genderMale', Female: 'pr.genderFemale', Other: 'pr.genderOther',
+  Single: 'pr.maritalSingle', Married: 'pr.maritalMarried',
+  Division: 'pr.addrDivision', Yes: 'pr.yes', No: 'pr.no',
+  NID: 'pr.nidTypeNid', 'Online NID Application Slip': 'pr.nidTypeSlip', 'Not Available': 'pr.nidTypeNone',
+};
+
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const RESULT_TYPES = ['GPA', 'CGPA', 'Division', 'Percentage'];
 const NID_TYPES = ['NID', 'Online NID Application Slip', 'Not Available'];
@@ -287,6 +440,7 @@ const readFileBase64 = (f: File) =>
 
 /* ============================== App ============================== */
 const Options: React.FC = () => {
+  const [, langReady] = useLanguage();
   const [initialized, setInitialized] = React.useState<boolean | null>(null);
   const [unlocked, setUnlocked] = React.useState(false);
   const [passphrase, setPassphrase] = React.useState('');
@@ -299,7 +453,18 @@ const Options: React.FC = () => {
   const [profileQuery, setProfileQuery] = React.useState('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [form, setForm] = React.useState<ProfileForm>(emptyForm());
-  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const [editorSnapshot, setEditorSnapshot] = React.useState(JSON.stringify(emptyForm()));
+  const [discardOpen, setDiscardOpen] = React.useState(false);
+  const pendingActionRef = React.useRef<(() => void) | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<ProfileSummary | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [pendingRemove, setPendingRemove] = React.useState<{ kind: 'edu' | 'exp' | 'custom'; index: number } | null>(null);
+  const [deleteDocTarget, setDeleteDocTarget] = React.useState<{ index: number; name: string } | null>(null);
+  const [pendingRestore, setPendingRestore] = React.useState<{ fileName: string; manifest: any } | null>(null);
+  const [restoring, setRestoring] = React.useState(false);
+  const [secOffConfirm, setSecOffConfirm] = React.useState(false);
+  const [recoveryConfirm, setRecoveryConfirm] = React.useState(false);
+  const [rotating, setRotating] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   const [sites, setSites] = React.useState<SupportedSite[]>([]);
@@ -316,8 +481,7 @@ const Options: React.FC = () => {
   const [docType, setDocType] = React.useState('CERTIFICATE');
   const [docFile, setDocFile] = React.useState<File | null>(null);
   const [docList, setDocList] = React.useState<any[]>([]);
-  const [confirmDeleteDoc, setConfirmDeleteDoc] = React.useState<number | null>(null);
-
+  
   const refreshProfiles = React.useCallback(async () => {
     setProfiles(await listProfileSummaries());
   }, []);
@@ -360,6 +524,18 @@ const Options: React.FC = () => {
   React.useEffect(() => {
     if (page === 'security' && unlocked) void refreshSecurity();
   }, [page, unlocked, refreshSecurity]);
+
+  // Reflect persisted security settings immediately (another tab/surface may
+  // have changed them) — the toggle must show actual stored state, not stale UI state.
+  React.useEffect(() => {
+    const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if (changes.vaultSecurityEnabled || changes.autoLockEnabled || changes.autoLockMinutes) {
+        void refreshSecurity();
+      }
+    };
+    chrome.storage.local.onChanged.addListener(listener);
+    return () => chrome.storage.local.onChanged.removeListener(listener);
+  }, [refreshSecurity]);
 
   React.useEffect(() => {
     initializeLanguage().then(setLang).catch(() => undefined);
@@ -415,24 +591,98 @@ const Options: React.FC = () => {
     setDocList([]);
   };
 
-  const startNew = () => {
+  const editorIsDirty = () => JSON.stringify(form) !== editorSnapshot;
+
+  /** Run a form-replacing action, asking first if the form has unsaved changes. */
+  const guardDirty = (action: () => void) => {
+    if (editorIsDirty()) {
+      pendingActionRef.current = action;
+      setDiscardOpen(true);
+    } else {
+      action();
+    }
+  };
+
+  const applyNew = () => {
+    const blank = emptyForm();
     setEditingId(null);
-    setForm(emptyForm());
-    setConfirmDeleteId(null);
+    setForm(blank);
+    setEditorSnapshot(JSON.stringify(blank));
     setError('');
     setStatus('');
   };
 
+  const startNew = () => guardDirty(applyNew);
+
+  const applyRemove = (kind: 'edu' | 'exp' | 'custom', index: number) => {
+    if (kind === 'edu') setF('extraEducation', form.extraEducation.filter((_, x) => x !== index));
+    else if (kind === 'exp') setF('experience', form.experience.filter((_, x) => x !== index));
+    else setF('custom', form.custom.filter((_, x) => x !== index));
+  };
+
+  const requestRemoveEntry = (kind: 'edu' | 'exp' | 'custom', index: number) => {
+    const hasValues =
+      kind === 'edu' ? eduHasValues(form.extraEducation[index] ?? emptyEdu())
+      : kind === 'exp' ? Object.values(form.experience[index] ?? emptyExp()).some(Boolean)
+      : !!((form.custom[index]?.key || '').trim() || (form.custom[index]?.value || '').trim());
+    if (hasValues) setPendingRemove({ kind, index });
+    else applyRemove(kind, index);
+  };
+
   const loadForEdit = async (id: string) => {
+    if (editorIsDirty()) {
+      pendingActionRef.current = () => { void loadForEdit(id); };
+      setDiscardOpen(true);
+      return;
+    }
     setError('');
     setStatus('');
     try {
       const profile = await getProfile(id);
+      const loaded = profileToForm(profile);
       setEditingId(id);
-      setForm(profileToForm(profile));
-      setPage('profiles');
+      setForm(loaded);
+      setEditorSnapshot(JSON.stringify(loaded));
     } catch (e) {
       setError((e as Error).message);
+    }
+  };
+
+  const handleSave = async (): Promise<boolean> => {
+    if (saving) return false;
+    setError('');
+    setStatus('');
+    if (form.mobile && form.mobileConfirm && form.mobile !== form.mobileConfirm) {
+      setError(translate('pr.errMobileMismatch'));
+      return false;
+    }
+    const label = form.label.trim() || form.fullName.trim();
+    if (!label) {
+      setError(translate('pr.errNameRequired'));
+      return false;
+    }
+    setSaving(true);
+    try {
+      const data = formToProfileData(form);
+      let nextForm = form;
+      if (editingId) {
+        await updateProfile(editingId, data as any);
+        setStatus(translatef('pr.statusUpdated', label));
+      } else {
+        await createProfile(label, data as any);
+        setStatus(translatef('pr.statusCreated', label));
+        nextForm = emptyForm();
+        setForm(nextForm);
+        setEditingId(null);
+      }
+      setEditorSnapshot(JSON.stringify(nextForm));
+      await refreshProfiles();
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -442,55 +692,33 @@ const Options: React.FC = () => {
       const profile = await getProfile(id);
       const data = { ...profile.data };
       delete data.documents; // copied profile starts without documents
-      await createProfile(`${profile.label} (copy)`, data);
+      await createProfile(translatef('pr.copySuffix', profile.label), data);
       await refreshProfiles();
-      setStatus('Profile copied as a new profile.');
+      setStatus(translate('pr.statusCopied'));
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const handleSave = async () => {
+  const handleDeleteConfirmed = async () => {
+    if (!deleteTarget || deleting) return;
     setError('');
-    setStatus('');
-    if (form.mobile && form.mobileConfirm && form.mobile !== form.mobileConfirm) {
-      setError('Mobile number and confirm mobile do not match. Please check them.');
-      return;
-    }
-    const label = form.label.trim() || form.fullName.trim();
-    if (!label) {
-      setError('Please enter the full name (or a profile label) so you can recognise this profile.');
-      return;
-    }
-    setSaving(true);
+    setDeleting(true);
     try {
-      const data = formToProfileData(form);
-      if (editingId) {
-        await updateProfile(editingId, data as any);
-        setStatus(`Profile “${label}” saved.`);
-      } else {
-        await createProfile(label, data as any);
-        setStatus(`Profile “${label}” created. You can now select it in the popup to autofill forms.`);
-        setForm(emptyForm());
+      await deleteProfile(deleteTarget.id);
+      if (editingId === deleteTarget.id) {
+        const blank = emptyForm();
+        setEditingId(null);
+        setForm(blank);
+        setEditorSnapshot(JSON.stringify(blank));
       }
+      setDeleteTarget(null);
       await refreshProfiles();
+      setStatus(translate('pr.statusDeleted'));
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    setError('');
-    try {
-      await deleteProfile(id);
-      if (editingId === id) startNew();
-      setConfirmDeleteId(null);
-      await refreshProfiles();
-      setStatus('Profile deleted.');
-    } catch (e) {
-      setError((e as Error).message);
+      setDeleting(false);
     }
   };
 
@@ -502,8 +730,25 @@ const Options: React.FC = () => {
       setSecSettings(await getSecuritySettings().catch(() => updated));
       setStatus(
         enabled
-          ? 'Vault security on. Your vault will lock automatically after the selected inactivity time.'
-          : 'Vault security off. You will not be asked to unlock again during this browser session (a browser restart may still ask).',
+          ? translate('sec.statusOn')
+          : translate('sec.statusOff'),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const handleAutoLockToggle = async (enabled: boolean) => {
+    setError('');
+    setStatus('');
+    try {
+      const updated = await setSecuritySettings({ autoLockEnabled: enabled });
+      const fresh = await getSecuritySettings().catch(() => null);
+      setSecSettings(fresh);
+      setStatus(
+        enabled
+          ? translatef('sec.statusMinutes', String(fresh?.minutes ?? updated.minutes))
+          : translate('sec.statusAutoOff'),
       );
     } catch (e) {
       setError((e as Error).message);
@@ -522,17 +767,21 @@ const Options: React.FC = () => {
   };
 
   const handleRotate = async () => {
+    if (rotating) return;
+    setRotating(true);
     setError('');
     setStatus('');
-    if (newPassphrase.length < 8) { setError('New passphrase must be at least 8 characters.'); return; }
-    if (newPassphrase !== confirmPassphrase) { setError('New passphrases do not match.'); return; }
+    if (newPassphrase.length < 8) { setError(translate('sec.errShort')); return; }
+    if (newPassphrase !== confirmPassphrase) { setError(translate('sec.errMismatch')); return; }
     try {
       await rotatePassphrase(newPassphrase);
       setNewPassphrase('');
       setConfirmPassphrase('');
-      setStatus('Passphrase changed. Use it the next time you unlock.');
+      setStatus(translate('sec.statusRotated'));
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setRotating(false);
     }
   };
 
@@ -540,7 +789,7 @@ const Options: React.FC = () => {
     setError('');
     try {
       setShares(await regenerateRecoveryShares());
-      setStatus('New recovery shares generated below. Store them offline — they will not be shown again.');
+      setStatus(translate('sec.recoveryDone'));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -558,42 +807,58 @@ const Options: React.FC = () => {
       a.download = `abedonfill-backup-${new Date().toISOString().split('T')[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setStatus('Encrypted backup downloaded. Keep the file and your passphrase safe — both are needed to restore.');
+      setStatus(translate('bak.exportDone'));
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const handleImport = async (file: File | undefined) => {
+  const handleRestoreFile = async (file: File | undefined) => {
     setError('');
     setStatus('');
     if (!file) return;
-    if (!backupPassphrase) { setError('Enter the backup passphrase first, then choose the backup file.'); return; }
+    if (!backupPassphrase) { setError(translate('bak.errNoPass')); return; }
     try {
       const manifest = JSON.parse(await file.text());
-      const restored = await restoreBackup(manifest, backupPassphrase);
-      setStatus(`Restored ${restored} profile(s) from the backup.`);
-      await refreshProfiles();
+      setPendingRestore({ fileName: file.name, manifest });
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const handleAddDocument = async () => {
+  const handleRestoreConfirmed = async () => {
+    if (!pendingRestore || restoring) return;
+    setError('');
+    setRestoring(true);
+    try {
+      const restored = await restoreBackup(pendingRestore.manifest, backupPassphrase);
+      setPendingRestore(null);
+      setStatus(translatef('bak.statusRestored', String(restored)));
+      await refreshProfiles();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleAddDocument = async (): Promise<boolean> => {
     setError('');
     setStatus('');
-    if (!docProfileId) { setError('Choose a profile first.'); return; }
-    if (!docFile) { setError('Choose a file to add.'); return; }
-    if (docFile.size > 2_000_000) { setError('That file is larger than 2 MB. Please choose a smaller file.'); return; }
+    if (!docProfileId) { setError(translate('doc.errChooseProfile')); return false; }
+    if (!docFile) { setError(translate('doc.errChooseFile')); return false; }
+    if (docFile.size > 2_000_000) { setError(translate('doc.errTooLarge')); return false; }
     try {
       const contentBase64 = await readFileBase64(docFile);
       await addDocument(docProfileId, docName.trim() || docFile.name, docType, contentBase64);
       setDocName('');
       setDocFile(null);
       await refreshDocs(docProfileId);
-      setStatus('Document added to the profile (encrypted).');
+      setStatus(translate('doc.statusAdded'));
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     }
   };
 
@@ -601,9 +866,8 @@ const Options: React.FC = () => {
     setError('');
     try {
       await deleteDocument(docProfileId, index);
-      setConfirmDeleteDoc(null);
       await refreshDocs(docProfileId);
-      setStatus('Document removed.');
+      setStatus(translate('doc.statusDeleted'));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -615,14 +879,14 @@ const Options: React.FC = () => {
       if (win.id === undefined) throw new Error('No window found');
       await chrome.sidePanel.open({ windowId: win.id });
     } catch (e) {
-      setError(`Could not open the side panel: ${(e as Error).message}`);
+      setError(translatef('af.errSidePanel', (e as Error).message));
     }
   };
 
   const handleLanguage = async (lang: Language) => {
     setLang(lang);
     await setLanguage(lang);
-    setStatus(lang === 'bn' ? 'Language saved: Bangla (interface translation in progress).' : 'Language saved: English.');
+    setStatus(translate(lang === 'bn' ? 'lang.savedBn' : 'lang.savedEn'));
   };
 
   const filteredProfiles = profiles.filter((p) => {
@@ -633,13 +897,13 @@ const Options: React.FC = () => {
   /* ---------- sub-renderers ---------- */
   const addrFields = (which: 'present' | 'permanent', prefix: string) => (
     <>
-      <TextField label={`${prefix} — C/O (care of)`} value={form[which].careOf} onChange={(v) => setAddr(which, 'careOf', v)} placeholder="e.g. Md. Rahim Uddin" />
-      <TextField label={`${prefix} — Address`} value={form[which].line1} onChange={(v) => setAddr(which, 'line1', v)} placeholder="House / village / road" full />
-      <TextField label="Division" value={form[which].division} onChange={(v) => setAddr(which, 'division', v)} placeholder="e.g. Dhaka" />
-      <TextField label="District" value={form[which].district} onChange={(v) => setAddr(which, 'district', v)} />
-      <TextField label="Upazila / Thana" value={form[which].upazila} onChange={(v) => setAddr(which, 'upazila', v)} />
-      <TextField label="Post office" value={form[which].post} onChange={(v) => setAddr(which, 'post', v)} />
-      <TextField label="Postcode" value={form[which].postcode} onChange={(v) => setAddr(which, 'postcode', v)} placeholder="e.g. 1205" />
+      <TextField label={translatef('pr.addrCareOf', prefix)} value={form[which].careOf} onChange={(v) => setAddr(which, 'careOf', v)} placeholder={translate('pr.addrCareOfPh')} />
+      <TextField label={translatef('pr.addrLine', prefix)} value={form[which].line1} onChange={(v) => setAddr(which, 'line1', v)} placeholder={translate('pr.addrLinePh')} full />
+      <TextField label={translate('pr.addrDivision')} value={form[which].division} onChange={(v) => setAddr(which, 'division', v)} placeholder={translate('pr.addrDivisionPh')} />
+      <TextField label={translate('pr.addrDistrict')} value={form[which].district} onChange={(v) => setAddr(which, 'district', v)} />
+      <TextField label={translate('pr.addrUpazila')} value={form[which].upazila} onChange={(v) => setAddr(which, 'upazila', v)} />
+      <TextField label={translate('pr.addrPost')} value={form[which].post} onChange={(v) => setAddr(which, 'post', v)} />
+      <TextField label={translate('pr.addrPostcode')} value={form[which].postcode} onChange={(v) => setAddr(which, 'postcode', v)} placeholder={translate('pr.addrPostcodePh')} />
     </>
   );
 
@@ -648,36 +912,36 @@ const Options: React.FC = () => {
     const set = (k: keyof EduForm) => (v: string) => setEdu(slot, k, v);
     return (
       <div className="form-grid">
-        <TextField label="Exam / degree name" value={e.exam} onChange={set('exam')} placeholder={kind === 'school' ? 'e.g. SSC' : 'e.g. BSc (Hons)'} />
+        <TextField label={translate('pr.eduExam')} value={e.exam} onChange={set('exam')} placeholder={kind === 'school' ? translate('pr.eduExamSchoolPh') : translate('pr.eduExamVarsityPh')} />
         {kind === 'school' ? (
           <>
-            <TextField label="Roll number" value={e.roll} onChange={set('roll')} />
-            <TextField label="Group / subject group" value={e.group} onChange={set('group')} placeholder="e.g. Science" />
-            <TextField label="Group (other, if not in list)" value={e.groupOther} onChange={set('groupOther')} />
-            <TextField label="Board" value={e.board} onChange={set('board')} placeholder="e.g. Dhaka" />
-            <TextField label="Board (other)" value={e.boardOther} onChange={set('boardOther')} />
+            <TextField label={translate('pr.eduRoll')} value={e.roll} onChange={set('roll')} />
+            <TextField label={translate('pr.eduGroup')} value={e.group} onChange={set('group')} placeholder={translate('pr.eduGroupPh')} />
+            <TextField label={translate('pr.eduGroupOther')} value={e.groupOther} onChange={set('groupOther')} />
+            <TextField label={translate('pr.eduBoard')} value={e.board} onChange={set('board')} placeholder={translate('pr.addrDivisionPh')} />
+            <TextField label={translate('pr.eduBoardOther')} value={e.boardOther} onChange={set('boardOther')} />
           </>
         ) : (
           <>
-            <TextField label="Institution / university" value={e.institute} onChange={set('institute')} />
-            <TextField label="Subject" value={e.subject} onChange={set('subject')} placeholder="e.g. Computer Science" />
-            <TextField label="Duration (years)" value={e.duration} onChange={set('duration')} placeholder="e.g. 04" />
+            <TextField label={translate('pr.eduInstitute')} value={e.institute} onChange={set('institute')} />
+            <TextField label={translate('pr.eduSubject')} value={e.subject} onChange={set('subject')} placeholder={translate('pr.eduSubjectPh')} />
+            <TextField label={translate('pr.eduDuration')} value={e.duration} onChange={set('duration')} placeholder={translate('pr.eduDurationPh')} />
           </>
         )}
-        <SelectField label="Result type" value={e.resultType} onChange={set('resultType')} options={RESULT_TYPES} />
-        <TextField label="Result" value={e.result} onChange={set('result')} placeholder={kind === 'school' ? 'e.g. 4.75 or First Division' : 'e.g. CGPA 3.60'} />
-        <TextField label="Passing year" value={e.year} onChange={set('year')} placeholder="e.g. 2019" />
-        {kind === 'school' && <TextField label="Registration number" value={e.registration} onChange={set('registration')} />}
+        <SelectField label={translate('pr.eduResultType')} value={e.resultType} onChange={set('resultType')} options={RESULT_TYPES} />
+        <TextField label={translate('pr.eduResult')} value={e.result} onChange={set('result')} placeholder={kind === 'school' ? translate('pr.eduResultSchoolPh') : translate('pr.eduResultVarsityPh')} />
+        <TextField label={translate('pr.eduYear')} value={e.year} onChange={set('year')} placeholder={translate('pr.eduYearPh')} />
+        {kind === 'school' && <TextField label={translate('pr.eduRegistration')} value={e.registration} onChange={set('registration')} />}
       </div>
     );
   };
 
   const docTypeLabel = (t: string) =>
-    t === 'NID' ? 'National ID (NID)' : t === 'PASSPORT' ? 'Passport' : t === 'CERTIFICATE' ? 'Certificate' : 'Other document';
+    t === 'NID' ? translate('doc.typeNid') : t === 'PASSPORT' ? translate('doc.typePassport') : t === 'CERTIFICATE' ? translate('doc.typeCert') : translate('doc.typeOther');
 
   /* ---------- locked gate ---------- */
-  if (initialized === null) {
-    return <div className="loading-wrap" style={{ padding: '60px 0' }}>Loading…</div>;
+  if (initialized === null || !langReady) {
+    return <div className="loading-wrap" style={{ padding: '60px 0' }}>{translate('common.loading')}</div>;
   }
   if (!unlocked) {
     return (
@@ -687,23 +951,21 @@ const Options: React.FC = () => {
             <span className="brand-mark" aria-hidden="true">A</span>
             <div>
               <div className="brand-name">AbedonFill</div>
-              <div className="brand-sub">Fill job applications from your saved profiles</div>
+              <div className="brand-sub">{translate('popup.tagline')}</div>
             </div>
           </div>
           {lockReason === 'auto' && (
             <p className="banner banner--error" role="status">
               <Icon path={I.lock} className="icon--sm" />
-              <span>Your vault locked automatically after a period of inactivity. Enter your passphrase to continue.</span>
+              <span>{translate('opt.gateAutoLocked')}</span>
             </p>
           )}
-          <h1 className="card-title">{initialized ? 'Unlock your vault' : 'Create your vault'}</h1>
+          <h1 className="card-title">{initialized ? translate('opt.gateUnlockTitle') : translate('opt.gateCreateTitle')}</h1>
           <p className="card-sub">
-            {initialized
-              ? 'Enter your master passphrase to open your encrypted profiles.'
-              : 'Choose a master passphrase. It encrypts everything and never leaves this device — there is no password recovery, so please keep it safe.'}
+            {initialized ? translate('opt.gateUnlockHint') : translate('opt.gateCreateHint')}
           </p>
           <div className="field">
-            <label htmlFor="unlock-pass">Master passphrase</label>
+            <label htmlFor="unlock-pass">{translate('popup.passphraseLabel')}</label>
             <div style={{ position: 'relative' }}>
               <input
                 id="unlock-pass"
@@ -712,7 +974,7 @@ const Options: React.FC = () => {
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && passphrase && handleUnlock()}
-                placeholder="Master passphrase"
+                placeholder={translate('popup.passphrasePlaceholder')}
                 autoFocus
                 autoComplete="current-password"
                 style={{ paddingRight: 42 }}
@@ -721,7 +983,7 @@ const Options: React.FC = () => {
                 type="button"
                 className="eye-btn"
                 onClick={() => setShowPass(!showPass)}
-                aria-label={showPass ? 'Hide passphrase' : 'Show passphrase'}
+                aria-label={showPass ? translate('popup.hidePassphrase') : translate('popup.showPassphrase')}
                 style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', display: 'grid', placeItems: 'center', width: 30, height: 30, border: 'none', borderRadius: 7, background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer' }}
               >
                 <Icon path={showPass ? I.eyeOff : I.eye} className="icon--sm" />
@@ -730,7 +992,7 @@ const Options: React.FC = () => {
           </div>
           {error && <p className="banner banner--error" role="alert"><Icon path={I.alert} className="icon--sm" /><span>{error}</span></p>}
           <button type="button" className="btn btn--primary" onClick={handleUnlock} disabled={!passphrase}>
-            <Icon path={I.lock} className="icon--sm" /> {initialized ? 'Unlock vault' : 'Create vault & unlock'}
+            <Icon path={I.lock} className="icon--sm" /> {initialized ? translate('opt.gateUnlockBtn') : translate('popup.createVault')}
           </button>
         </div>
       </div>
@@ -741,75 +1003,75 @@ const Options: React.FC = () => {
   const renderOverview = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Overview</h1>
-        <p>Welcome back. Your profiles are encrypted on this device. Pick a profile, open a job form, and let AbedonFill do the typing.</p>
+        <h1>{translate('ov.title')}</h1>
+        <p>{translate('ov.sub')}</p>
       </header>
       <div className="stats-grid">
         <div className="stat-card">
           <span className="stat-card__icon"><Icon path={I.shield} className="icon--lg" /></span>
-          <span className="stat-card__label">Vault</span>
-          <span className="stat-card__value">Unlocked</span>
-          <span className="stat-card__hint">Profiles can be read and filled. Lock the vault when you step away.</span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}><Icon path={I.lock} className="icon--sm" /> Lock vault</button>
+          <span className="stat-card__label">{translate('ov.vaultLabel')}</span>
+          <span className="stat-card__value">{translate('ov.vaultValue')}</span>
+          <span className="stat-card__hint">{translate('ov.vaultHint')}</span>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}</button>
         </div>
         <div className="stat-card">
           <span className="stat-card__icon"><Icon path={I.user} className="icon--lg" /></span>
-          <span className="stat-card__label">Saved profiles</span>
+          <span className="stat-card__label">{translate('pr.savedTitle')}</span>
           <span className="stat-card__value">{profiles.length}</span>
-          <span className="stat-card__hint">{profiles.length ? 'Select one in the popup before autofilling.' : 'Create your first profile — it takes a minute.'}</span>
+          <span className="stat-card__hint">{profiles.length ? translate('ov.profilesHint') : translate('ov.profilesHintEmpty')}</span>
           <button type="button" className="btn btn--primary btn--sm" onClick={() => { startNew(); setPage('profiles'); }}>
-            <Icon path={I.plus} className="icon--sm" /> {profiles.length ? 'New profile' : 'Create a profile'}
+            <Icon path={I.plus} className="icon--sm" /> {profiles.length ? translate('ov.newProfile') : translate('ov.createProfile')}
           </button>
         </div>
         <div className="stat-card">
           <span className="stat-card__icon"><Icon path={I.sparkles} className="icon--lg" /></span>
-          <span className="stat-card__label">Supported sites</span>
-          <span className="stat-card__value">{sites.length ? `${sites.length} dedicated` : 'Teletalk + generic'}</span>
-          <span className="stat-card__hint">Deep support for Teletalk (Bangladesh government jobs); basic matching works on other forms.</span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => go('autofill')}>View supported sites</button>
+          <span className="stat-card__label">{translate('ov.sitesLabel')}</span>
+          <span className="stat-card__value">{sites.length ? translatef('ov.sitesDedicated', String(sites.length)) : translate('ov.sitesFallback')}</span>
+          <span className="stat-card__hint">{translate('ov.sitesHint')}</span>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => go('autofill')}>{translate('ov.viewSites')}</button>
         </div>
         <div className="stat-card">
           <span className="stat-card__icon"><Icon path={I.archive} className="icon--lg" /></span>
-          <span className="stat-card__label">Backup</span>
-          <span className="stat-card__value">Encrypted file</span>
-          <span className="stat-card__hint">Export a portable backup you can restore on another device with your passphrase.</span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={handleExport}><Icon path={I.download} className="icon--sm" /> Export backup</button>
+          <span className="stat-card__label">{translate('ov.backupLabel')}</span>
+          <span className="stat-card__value">{translate('ov.backupValue')}</span>
+          <span className="stat-card__hint">{translate('ov.backupHint')}</span>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={handleExport}><Icon path={I.download} className="icon--sm" />{translate('ov.exportBackup')}</button>
         </div>
       </div>
 
       <div className="card">
-        <h2 className="card-title">How autofill works</h2>
-        <p className="card-sub">Three small steps — AbedonFill never submits an application for you.</p>
+        <h2 className="card-title">{translate('ov.howTitle')}</h2>
+        <p className="card-sub">{translate('ov.howSub')}</p>
         <div className="steps-row">
           <div className="step-card">
             <span className="step-card__num">1</span>
-            <p className="step-card__title">Choose a profile</p>
-            <p className="step-card__text">Open the AbedonFill popup and pick the profile you want to use.</p>
+            <p className="step-card__title">{translate('ov.step1Title')}</p>
+            <p className="step-card__text">{translate('ov.step1Text')}</p>
           </div>
           <div className="step-card">
             <span className="step-card__num">2</span>
-            <p className="step-card__title">Inspect &amp; review</p>
-            <p className="step-card__text">AbedonFill reads the form, matches fields, and shows you a review list first.</p>
+            <p className="step-card__title">{translate('ov.step2Title')}</p>
+            <p className="step-card__text">{translate('ov.step2Text')}</p>
           </div>
           <div className="step-card">
             <span className="step-card__num">3</span>
-            <p className="step-card__title">Fill &amp; check</p>
-            <p className="step-card__text">Sensitive fields wait for your tick. You check everything before submitting yourself.</p>
+            <p className="step-card__title">{translate('ov.step3Title')}</p>
+            <p className="step-card__text">{translate('ov.step3Text')}</p>
           </div>
         </div>
       </div>
 
       <div className="card">
-        <h2 className="card-title">Your profiles</h2>
-        <p className="card-sub">Select a profile to edit it, or create a new one.</p>
+        <h2 className="card-title">{translate('ov.yourProfiles')}</h2>
+        <p className="card-sub">{translate('ov.yourProfilesSub')}</p>
         {profiles.length === 0 ? (
-          <p className="hint">No profiles yet. <button type="button" className="btn btn--primary btn--sm" onClick={() => { startNew(); setPage('profiles'); }}>Create your first profile</button></p>
+          <p className="hint">{translate('ov.noProfilesYet')} <button type="button" className="btn btn--primary btn--sm" onClick={() => { startNew(); setPage('profiles'); }}>{translate('ov.createFirst')}</button></p>
         ) : (
           <div className="stack">
             {profiles.slice(0, 5).map((p) => (
               <div className="doc-row" key={p.id}>
                 <span><strong>{p.label}</strong>{p.fullName && p.fullName !== p.label ? <span className="muted"> · {p.fullName}</span> : ''}{p.mobile ? <span className="muted"> · {p.mobile}</span> : ''}</span>
-                <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>Edit</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>{translate('common.edit')}</button>
               </div>
             ))}
           </div>
@@ -818,187 +1080,134 @@ const Options: React.FC = () => {
     </div>
   );
 
-  const renderProfiles = () => (
-    <div className="main-inner">
-      <header className="page-head">
-        <h1>Profiles</h1>
-        <p>Save your details once and reuse them on every application. Everything is encrypted with your master passphrase and stored only on this device.</p>
-      </header>
-
-      <div className="profiles-layout">
-        <div className="card">
-          <h2 className="card-title">Saved profiles</h2>
-          <p className="card-sub">{profiles.length} saved</p>
-          <div className="search-wrap" style={{ marginBottom: 10 }}>
-            <span className="search-icon"><Icon path={I.search} className="icon--sm" /></span>
-            <input className="input search-input" type="search" placeholder="Search by name or mobile…" value={profileQuery} onChange={(e) => setProfileQuery(e.target.value)} aria-label="Search profiles" />
-          </div>
-          <button type="button" className="btn btn--primary" style={{ width: '100%', marginBottom: 12 }} onClick={startNew}>
-            <Icon path={I.plus} className="icon--sm" /> New profile
-          </button>
-          {profiles.length === 0 && <p className="hint">No profiles yet. Create one to get started.</p>}
-          {filteredProfiles.length === 0 && profiles.length > 0 && <p className="hint">No profiles match your search.</p>}
-          <div className="profile-list">
-            {filteredProfiles.map((p) => (
-              <div key={p.id} className="profile-item" style={{ cursor: 'default' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                  <button type="button" className="profile-item" style={{ border: 'none', padding: 0, background: 'none', flex: 1, minWidth: 0 }} onClick={() => loadForEdit(p.id)}>
-                    <span className="profile-item__name">{p.label}</span>
-                    <span className="profile-item__sub">{[p.fullName, p.mobile].filter(Boolean).join(' · ') || 'Tap to edit'}</span>
-                  </button>
-                </div>
-                <div className="btn-row" style={{ marginTop: 6 }}>
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>Edit</button>
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => handleCopy(p.id)}><Icon path={I.copy} className="icon--sm" /> Copy</button>
-                  {confirmDeleteId === p.id ? (
-                    <>
-                      <button type="button" className="btn btn--danger btn--sm" onClick={() => handleDelete(p.id)}>Confirm delete</button>
-                      <button type="button" className="btn btn--secondary btn--sm" onClick={() => setConfirmDeleteId(null)}>Cancel</button>
-                    </>
-                  ) : (
-                    <button type="button" className="btn btn--danger btn--sm" onClick={() => setConfirmDeleteId(p.id)}><Icon path={I.trash} className="icon--sm" /> Delete</button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="stack" style={{ gap: 12 }}>
-          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <h2 className="card-title" style={{ margin: 0 }}>{editingId ? 'Edit profile' : 'New profile'}</h2>
-              <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? 'Changes are saved when you tap “Save profile”.' : 'Fill in what you can — everything is optional except a name to recognise the profile.'}</p>
-            </div>
-            {editingId && <button type="button" className="btn btn--secondary btn--sm" onClick={startNew}>Cancel editing</button>}
-          </div>
-
-          <Accordion title="Personal information" icon={I.user} defaultOpen>
+  const profileFormFields = (
+    <div className="stack" style={{ gap: 12 }}>
+<Accordion title={translate('pr.secPersonal')} icon={I.user} defaultOpen>
             <div className="form-grid">
-              <TextField label="Profile label *" value={form.label} onChange={(v) => setF('label', v)} placeholder="e.g. Main profile" hint="A name to recognise this profile in the popup." />
-              <TextField label="Full name" value={form.fullName} onChange={(v) => setF('fullName', v)} placeholder="As in your certificates" />
-              <TextField label="Name in Bangla" value={form.nameBn} onChange={(v) => setF('nameBn', v)} />
-              <TextField label="Name in English" value={form.nameEn} onChange={(v) => setF('nameEn', v)} />
-              <TextField label="Father's name" value={form.fatherName} onChange={(v) => setF('fatherName', v)} />
-              <TextField label="Father's name (Bangla)" value={form.fatherBn} onChange={(v) => setF('fatherBn', v)} />
-              <TextField label="Mother's name" value={form.motherName} onChange={(v) => setF('motherName', v)} />
-              <TextField label="Mother's name (Bangla)" value={form.motherBn} onChange={(v) => setF('motherBn', v)} />
-              <TextField label="Father's occupation" value={form.fatherOccupation} onChange={(v) => setF('fatherOccupation', v)} />
+              <TextField label={translate('pr.fLabel')} value={form.label} onChange={(v) => setF('label', v)} placeholder={translate('pr.fLabelPh')} hint={translate('pr.fLabelHint')} />
+              <TextField label={translate('pr.fFullName')} value={form.fullName} onChange={(v) => setF('fullName', v)} placeholder={translate('pr.fFullNamePh')} />
+              <TextField label={translate('pr.fNameBn')} value={form.nameBn} onChange={(v) => setF('nameBn', v)} />
+              <TextField label={translate('pr.fNameEn')} value={form.nameEn} onChange={(v) => setF('nameEn', v)} />
+              <TextField label={translate('pr.fFather')} value={form.fatherName} onChange={(v) => setF('fatherName', v)} />
+              <TextField label={translate('pr.fFatherBn')} value={form.fatherBn} onChange={(v) => setF('fatherBn', v)} />
+              <TextField label={translate('pr.fMother')} value={form.motherName} onChange={(v) => setF('motherName', v)} />
+              <TextField label={translate('pr.fMotherBn')} value={form.motherBn} onChange={(v) => setF('motherBn', v)} />
+              <TextField label={translate('pr.fFatherOcc')} value={form.fatherOccupation} onChange={(v) => setF('fatherOccupation', v)} />
             </div>
           </Accordion>
 
-          <Accordion title="Identity documents" icon={I.file} defaultOpen>
+          <Accordion title={translate('pr.secIdentity')} icon={I.file} defaultOpen>
             <div className="form-grid">
-              <TextField label="Date of birth" type="date" value={form.dateOfBirth} onChange={(v) => setF('dateOfBirth', v)} />
-              <SelectField label="Gender" value={form.gender} onChange={(v) => setF('gender', v)} options={['Male', 'Female', 'Other']} />
-              <TextField label="Nationality" value={form.nationality} onChange={(v) => setF('nationality', v)} />
-              <TextField label="Religion" value={form.religion} onChange={(v) => setF('religion', v)} />
-              <SelectField label="Marital status" value={form.maritalStatus} onChange={(v) => setF('maritalStatus', v)} options={['Single', 'Married']} />
-              <TextField label="Spouse name (if married)" value={form.spouseName} onChange={(v) => setF('spouseName', v)} />
-              <SelectField label="Blood group" value={form.bloodGroup} onChange={(v) => setF('bloodGroup', v)} options={BLOOD_GROUPS} />
-              <SelectField label="NID document type" value={form.nidType} onChange={(v) => setF('nidType', v)} options={NID_TYPES} />
-              <TextField label="NID number" value={form.nidNo} onChange={(v) => setF('nidNo', v)} hint="National Identity Card number, as printed." />
-              <TextField label="Birth registration number" value={form.birthRegNo} onChange={(v) => setF('birthRegNo', v)} />
-              <TextField label="Passport number" value={form.passportNo} onChange={(v) => setF('passportNo', v)} />
+              <TextField label={translate('pr.fDob')} type="date" value={form.dateOfBirth} onChange={(v) => setF('dateOfBirth', v)} />
+              <SelectField label={translate('pr.fGender')} value={form.gender} onChange={(v) => setF('gender', v)} options={['Male', 'Female', 'Other']} />
+              <TextField label={translate('pr.fNationality')} value={form.nationality} onChange={(v) => setF('nationality', v)} />
+              <TextField label={translate('pr.fReligion')} value={form.religion} onChange={(v) => setF('religion', v)} />
+              <SelectField label={translate('pr.fMarital')} value={form.maritalStatus} onChange={(v) => setF('maritalStatus', v)} options={['Single', 'Married']} />
+              <TextField label={translate('pr.fSpouse')} value={form.spouseName} onChange={(v) => setF('spouseName', v)} />
+              <SelectField label={translate('pr.fBlood')} value={form.bloodGroup} onChange={(v) => setF('bloodGroup', v)} options={BLOOD_GROUPS} />
+              <SelectField label={translate('pr.fNidType')} value={form.nidType} onChange={(v) => setF('nidType', v)} options={NID_TYPES} />
+              <TextField label={translate('pr.fNidNo')} value={form.nidNo} onChange={(v) => setF('nidNo', v)} hint={translate('pr.fNidHint')} />
+              <TextField label={translate('pr.fBirthReg')} value={form.birthRegNo} onChange={(v) => setF('birthRegNo', v)} />
+              <TextField label={translate('pr.fPassport')} value={form.passportNo} onChange={(v) => setF('passportNo', v)} />
             </div>
           </Accordion>
 
-          <Accordion title="Contact & quota" icon={I.globe}>
+          <Accordion title={translate('pr.secContact')} icon={I.globe}>
             <div className="form-grid">
-              <TextField label="Mobile number" type="tel" value={form.mobile} onChange={(v) => setF('mobile', v)} placeholder="e.g. 01712-345678" />
-              <TextField label="Confirm mobile number" type="tel" value={form.mobileConfirm} onChange={(v) => setF('mobileConfirm', v)} />
-              <TextField label="Email address" type="email" value={form.email} onChange={(v) => setF('email', v)} placeholder="you@example.com" />
+              <TextField label={translate('pr.fMobile')} type="tel" value={form.mobile} onChange={(v) => setF('mobile', v)} placeholder={translate('pr.fMobilePh')} />
+              <TextField label={translate('pr.fMobileConfirm')} type="tel" value={form.mobileConfirm} onChange={(v) => setF('mobileConfirm', v)} />
+              <TextField label={translate('pr.fEmail')} type="email" value={form.email} onChange={(v) => setF('email', v)} placeholder="you@example.com" />
               <div />
-              <TextField label="Quota" value={form.quota} onChange={(v) => setF('quota', v)} placeholder="e.g. Freedom fighter, Women, Disabled" />
-              <TextField label="Quota details" value={form.quotaDetails} onChange={(v) => setF('quotaDetails', v)} />
-              <TextField label="Department status" value={form.depStatus} onChange={(v) => setF('depStatus', v)} placeholder="e.g. Government employee, Other" />
+              <TextField label={translate('pr.fQuota')} value={form.quota} onChange={(v) => setF('quota', v)} placeholder={translate('pr.fQuotaPh')} />
+              <TextField label={translate('pr.fQuotaDetails')} value={form.quotaDetails} onChange={(v) => setF('quotaDetails', v)} />
+              <TextField label={translate('pr.fDepStatus')} value={form.depStatus} onChange={(v) => setF('depStatus', v)} placeholder={translate('pr.fDepStatusPh')} />
             </div>
           </Accordion>
 
-          <Accordion title="Present address" icon={I.grid}>
-            <div className="form-grid">{addrFields('present', 'Present')}</div>
+          <Accordion title={translate('pr.secPresent')} icon={I.grid}>
+            <div className="form-grid">{addrFields('present', translate('pr.addrPresent'))}</div>
           </Accordion>
 
-          <Accordion title="Permanent address" icon={I.grid}>
+          <Accordion title={translate('pr.secPermanent')} icon={I.grid}>
             <label className="check-row">
               <input type="checkbox" checked={form.sameAsPresent} onChange={(e) => setF('sameAsPresent', e.target.checked)} />
-              Permanent address is the same as present address
+              {translate('pr.sameAsPresent')}
             </label>
-            {!form.sameAsPresent && <div className="form-grid">{addrFields('permanent', 'Permanent')}</div>}
+            {!form.sameAsPresent && <div className="form-grid">{addrFields('permanent', translate('pr.addrPermanent'))}</div>}
           </Accordion>
 
-          <Accordion title="Education — SSC" icon={I.file}>{eduFields('ssc', 'school')}</Accordion>
-          <Accordion title="Education — HSC / Intermediate" icon={I.file}>{eduFields('hsc', 'school')}</Accordion>
-          <Accordion title="Education — Graduation" icon={I.file}>{eduFields('gra', 'varsity')}</Accordion>
-          <Accordion title="Education — Masters" icon={I.file}>{eduFields('mas', 'varsity')}</Accordion>
+          <Accordion title={translate('pr.secSsc')} icon={I.file}>{eduFields('ssc', 'school')}</Accordion>
+          <Accordion title={translate('pr.secHsc')} icon={I.file}>{eduFields('hsc', 'school')}</Accordion>
+          <Accordion title={translate('pr.secGra')} icon={I.file}>{eduFields('gra', 'varsity')}</Accordion>
+          <Accordion title={translate('pr.secMas')} icon={I.file}>{eduFields('mas', 'varsity')}</Accordion>
 
-          <Accordion title="Other education" icon={I.plus}>
-            <p className="hint">Add any extra qualification that does not fit above (for example a diploma or training course).</p>
+          <Accordion title={translate('pr.secOtherEdu')} icon={I.plus}>
+            <p className="hint">{translate('pr.otherEduHint')}</p>
             {form.extraEducation.map((edu, i) => (
               <div className="repeat-block" key={i}>
                 <div className="repeat-head">
-                  <span className="repeat-head__title">Education {i + 1}</span>
-                  <button type="button" className="btn btn--danger btn--sm" onClick={() => setF('extraEducation', form.extraEducation.filter((_, x) => x !== i))}>
-                    <Icon path={I.trash} className="icon--sm" /> Remove
+                  <span className="repeat-head__title">{translatef('pr.otherEduTitle', String(i + 1))}</span>
+                  <button type="button" className="btn btn--danger btn--sm" onClick={() => requestRemoveEntry('edu', i)}>
+                    <Icon path={I.trash} className="icon--sm" />{translate('common.remove')}
                   </button>
                 </div>
                 <div className="form-grid">
-                  <Field label="Level">
+                  <Field label={translate('pr.eduLevel')}>
                     <select className="select" value={edu.level} onChange={(e) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, level: e.target.value } : x))}>
                       {['SSC', 'HSC', 'Graduation', 'Masters', 'Other'].map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </Field>
-                  <TextField label="Exam / course name" value={edu.exam} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, exam: v } : x))} />
-                  <TextField label="Institution" value={edu.institute} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, institute: v } : x))} />
-                  <TextField label="Result" value={edu.result} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, result: v } : x))} placeholder="e.g. GPA 4.50" />
-                  <TextField label="Passing year" value={edu.year} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, year: v } : x))} />
+                  <TextField label={translate('pr.eduCourseName')} value={edu.exam} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, exam: v } : x))} />
+                  <TextField label={translate('pr.eduInstitute')} value={edu.institute} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, institute: v } : x))} />
+                  <TextField label={translate('pr.eduResult')} value={edu.result} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, result: v } : x))} placeholder={translate('pr.eduResultVarsityPh')} />
+                  <TextField label={translate('pr.eduYear')} value={edu.year} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, year: v } : x))} />
                 </div>
               </div>
             ))}
             <button type="button" className="btn btn--secondary btn--sm" style={{ alignSelf: 'flex-start' }} onClick={() => setF('extraEducation', [...form.extraEducation, emptyEdu('Other')])}>
-              <Icon path={I.plus} className="icon--sm" /> Add another education
+              <Icon path={I.plus} className="icon--sm" />{translate('pr.addOtherEdu')}
             </button>
           </Accordion>
 
-          <Accordion title="Work experience" icon={I.archive}>
+          <Accordion title={translate('pr.secExperience')} icon={I.archive}>
             <div className="form-grid" style={{ marginBottom: 4 }}>
-              <SelectField label="Computer experience" value={form.experienceComputer} onChange={(v) => setF('experienceComputer', v)} options={['Yes', 'No']} />
-              <SelectField label="Satlipi typing experience" value={form.experienceSatlipi} onChange={(v) => setF('experienceSatlipi', v)} options={['Yes', 'No']} />
+              <SelectField label={translate('pr.expComputer')} value={form.experienceComputer} onChange={(v) => setF('experienceComputer', v)} options={['Yes', 'No']} />
+              <SelectField label={translate('pr.expSatlipi')} value={form.experienceSatlipi} onChange={(v) => setF('experienceSatlipi', v)} options={['Yes', 'No']} />
             </div>
             {form.experience.map((exp, i) => (
               <div className="repeat-block" key={i}>
                 <div className="repeat-head">
-                  <span className="repeat-head__title">Experience {i + 1}</span>
-                  <button type="button" className="btn btn--danger btn--sm" onClick={() => setF('experience', form.experience.filter((_, x) => x !== i))}>
-                    <Icon path={I.trash} className="icon--sm" /> Remove
+                  <span className="repeat-head__title">{translatef('pr.expTitle', String(i + 1))}</span>
+                  <button type="button" className="btn btn--danger btn--sm" onClick={() => requestRemoveEntry('exp', i)}>
+                    <Icon path={I.trash} className="icon--sm" />{translate('common.remove')}
                   </button>
                 </div>
                 <div className="form-grid">
-                  <TextField label="Job title" value={exp.title} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, title: v } : x))} placeholder="e.g. Office Assistant" />
-                  <TextField label="Organisation / company" value={exp.company} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, company: v } : x))} />
-                  <TextField label="From (year)" value={exp.from} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, from: v } : x))} placeholder="e.g. 2021" />
-                  <TextField label="To (year)" value={exp.to} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, to: v } : x))} placeholder="e.g. 2024, or Present" />
-                  <Field label="Responsibilities" full>
-                    <textarea className="textarea" value={exp.responsibilities} onChange={(e) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, responsibilities: e.target.value } : x))} placeholder="What did you do in this role?" />
+                  <TextField label={translate('pr.expJobTitle')} value={exp.title} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, title: v } : x))} placeholder={translate('pr.expJobTitlePh')} />
+                  <TextField label={translate('pr.expCompany')} value={exp.company} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, company: v } : x))} />
+                  <TextField label={translate('pr.expFrom')} value={exp.from} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, from: v } : x))} placeholder={translate('pr.expFromPh')} />
+                  <TextField label={translate('pr.expTo')} value={exp.to} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, to: v } : x))} placeholder={translate('pr.expToPh')} />
+                  <Field label={translate('pr.expResp')} full>
+                    <textarea className="textarea" value={exp.responsibilities} onChange={(e) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, responsibilities: e.target.value } : x))} placeholder={translate('pr.expRespPh')} />
                   </Field>
-                  <TextField label="Reference" value={exp.reference} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, reference: v } : x))} />
+                  <TextField label={translate('pr.expReference')} value={exp.reference} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, reference: v } : x))} />
                 </div>
               </div>
             ))}
             <button type="button" className="btn btn--secondary btn--sm" style={{ alignSelf: 'flex-start' }} onClick={() => setF('experience', [...form.experience, emptyExp()])}>
-              <Icon path={I.plus} className="icon--sm" /> Add work experience
+              <Icon path={I.plus} className="icon--sm" />{translate('pr.addExperience')}
             </button>
           </Accordion>
 
-          <Accordion title="Skills & custom fields" icon={I.plus}>
+          <Accordion title={translate('pr.secSkills')} icon={I.plus}>
             <div>
-              <p className="hint" style={{ marginBottom: 8 }}>Skills — press Enter or Add to save each one.</p>
+              <p className="hint" style={{ marginBottom: 8 }}>{translate('pr.skillsHint')}</p>
               <div className="btn-row" style={{ marginBottom: 8 }}>
                 <input
                   className="input"
                   style={{ flex: '1 1 220px' }}
                   value={form.newSkill}
-                  placeholder="e.g. MS Office, Typing 40 WPM"
+                  placeholder={translate('pr.skillsPh')}
                   onChange={(e) => setF('newSkill', e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && form.newSkill.trim()) {
@@ -1008,42 +1217,96 @@ const Options: React.FC = () => {
                   }}
                 />
                 <button type="button" className="btn btn--secondary btn--sm" disabled={!form.newSkill.trim()} onClick={() => { setF('skills', [...form.skills, form.newSkill.trim()]); setF('newSkill', ''); }}>
-                  <Icon path={I.plus} className="icon--sm" /> Add skill
+                  <Icon path={I.plus} className="icon--sm" />{translate('pr.addSkill')}
                 </button>
               </div>
               <div className="chip-row">
                 {form.skills.map((s, i) => (
                   <span className="chip" key={`${s}-${i}`}>{s}
-                    <button type="button" aria-label={`Remove ${s}`} onClick={() => setF('skills', form.skills.filter((_, x) => x !== i))}><Icon path={I.x} className="icon--sm" /></button>
+                    <button type="button" aria-label={translatef('pr.removeNamed', s)} onClick={() => setF('skills', form.skills.filter((_, x) => x !== i))}><Icon path={I.x} className="icon--sm" /></button>
                   </span>
                 ))}
-                {form.skills.length === 0 && <span className="hint">No skills added yet.</span>}
+                {form.skills.length === 0 && <span className="hint">{translate('pr.skillsEmpty')}</span>}
               </div>
             </div>
             <div>
-              <p className="hint" style={{ marginBottom: 8 }}>Custom fields — anything else a form might ask for.</p>
+              <p className="hint" style={{ marginBottom: 8 }}>{translate('pr.customHint')}</p>
               <div className="stack">
                 {form.custom.map((row, i) => (
                   <div className="custom-row" key={i}>
-                    <input className="input" placeholder="Field name" value={row.key} onChange={(e) => setF('custom', form.custom.map((x, xi) => xi === i ? { ...x, key: e.target.value } : x))} />
-                    <input className="input" placeholder="Value" value={row.value} onChange={(e) => setF('custom', form.custom.map((x, xi) => xi === i ? { ...x, value: e.target.value } : x))} />
-                    <button type="button" className="btn btn--danger btn--sm" onClick={() => setF('custom', form.custom.filter((_, x) => x !== i))} aria-label="Remove field"><Icon path={I.trash} className="icon--sm" /></button>
+                    <input className="input" placeholder={translate('pr.customKeyPh')} value={row.key} onChange={(e) => setF('custom', form.custom.map((x, xi) => xi === i ? { ...x, key: e.target.value } : x))} />
+                    <input className="input" placeholder={translate('pr.customValPh')} value={row.value} onChange={(e) => setF('custom', form.custom.map((x, xi) => xi === i ? { ...x, value: e.target.value } : x))} />
+                    <button type="button" className="btn btn--danger btn--sm" onClick={() => requestRemoveEntry('custom', i)} aria-label={translate('pr.removeField')}><Icon path={I.trash} className="icon--sm" /></button>
                   </div>
                 ))}
               </div>
               <button type="button" className="btn btn--secondary btn--sm" style={{ marginTop: 8 }} onClick={() => setF('custom', [...form.custom, { key: '', value: '' }])}>
-                <Icon path={I.plus} className="icon--sm" /> Add custom field
+                <Icon path={I.plus} className="icon--sm" />{translate('pr.addCustom')}
               </button>
             </div>
           </Accordion>
+    </div>
+  );
 
+  const renderProfiles = () => (
+    <div className="main-inner">
+      <header className="page-head">
+        <h1>{translate('pr.title')}</h1>
+        <p>{translate('pr.sub')}</p>
+      </header>
+      <div className="profiles-layout">
+        <div className="card profile-list-panel">
+          <h2 className="card-title">{translate('pr.savedTitle')}</h2>
+          <p className="card-sub">{translatef('pr.savedCount', String(profiles.length))}</p>
+          <div className="search-wrap" style={{ marginBottom: 10 }}>
+            <span className="search-icon"><Icon path={I.search} className="icon--sm" /></span>
+            <input className="input search-input" type="search" placeholder={translate('pr.searchPlaceholder')} value={profileQuery} onChange={(e) => setProfileQuery(e.target.value)} aria-label={translate('pr.searchAria')} />
+          </div>
+          <button type="button" className="btn btn--primary" style={{ width: '100%', marginBottom: 12 }} onClick={startNew}>
+            <Icon path={I.plus} className="icon--sm" />{translate('pr.newProfile')}
+          </button>
+          {profiles.length === 0 && <p className="hint">{translate('pr.empty')}</p>}
+          {filteredProfiles.length === 0 && profiles.length > 0 && <p className="hint">{translate('pr.noMatch')}</p>}
+          <div className="stack">
+            {filteredProfiles.map((p) => (
+              <div className="profile-row" key={p.id}>
+                <div className="profile-row__meta">
+                  <div className="profile-row__name" title={p.label}>{p.label}</div>
+                  {(p.fullName || p.mobile) && (
+                    <div className="profile-row__sub" title={[p.fullName, p.mobile].filter(Boolean).join(' · ')}>
+                      {[p.fullName, p.mobile].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                </div>
+                <div className="profile-row__actions">
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>
+                    <Icon path={I.pencil} className="icon--sm" /><span className="btn__label">{translate('common.edit')}</span>
+                  </button>
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => handleCopy(p.id)}>
+                    <Icon path={I.copy} className="icon--sm" /><span className="btn__label">{translate('common.copy')}</span>
+                  </button>
+                  <button type="button" className="btn btn--danger btn--sm" onClick={() => setDeleteTarget(p)}>
+                    <Icon path={I.trash} className="icon--sm" /><span className="btn__label">{translate('common.delete')}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <h2 className="card-title" style={{ margin: 0 }}>{editingId ? translate('pr.editHeading') : translate('pr.newHeading')}</h2>
+            <p className="card-sub" style={{ margin: '3px 0 0' }}>{editingId ? translate('pr.editSub') : translate('pr.newSub')}</p>
+          </div>
+          {profileFormFields}
           <div className="btn-row">
-            <button type="button" className="btn btn--primary" onClick={handleSave} disabled={saving}>
+            <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving}>
               {saving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
-              {editingId ? 'Save profile' : 'Create profile'}
+              {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
             </button>
-            <button type="button" className="btn btn--secondary" onClick={startNew}>Clear form</button>
-            <span className="hint">* Only a recognisable name is required. Everything else is optional.</span>
+            <button type="button" className="btn btn--secondary" onClick={() => guardDirty(applyNew)}>{translate('pr.clearForm')}</button>
+            <span className="hint">{translate('pr.requiredNote')}</span>
           </div>
         </div>
       </div>
@@ -1053,58 +1316,59 @@ const Options: React.FC = () => {
   const renderDocuments = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Documents</h1>
-        <p>Attach scans (NID, passport, certificates) to a profile. Files are encrypted with your vault passphrase before they are stored — only on this device.</p>
+        <h1>{translate('doc.title')}</h1>
+        <p>{translate('doc.sub')}</p>
       </header>
       <div className="card">
-        <h2 className="card-title">Add a document</h2>
-        <p className="card-sub">Maximum file size 2 MB. PDF or image scans work best.</p>
+        <h2 className="card-title">{translate('doc.addTitle')}</h2>
+        <p className="card-sub">{translate('doc.addSub')}</p>
         <div className="form-grid">
-          <Field label="Profile">
+          <Field label={translate('doc.profile')}>
             <select className="select" value={docProfileId} onChange={(e) => setDocProfileId(e.target.value)}>
-              <option value="">Choose a profile…</option>
+              <option value="">{translate('doc.chooseProfile')}</option>
               {profiles.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </Field>
-          <Field label="Document type">
+          <Field label={translate('doc.type')}>
             <select className="select" value={docType} onChange={(e) => setDocType(e.target.value)}>
-              <option value="NID">National ID (NID)</option>
-              <option value="PASSPORT">Passport</option>
-              <option value="CERTIFICATE">Certificate</option>
-              <option value="OTHER">Other document</option>
+              <option value="NID">{translate('doc.typeNid')}</option>
+              <option value="PASSPORT">{translate('doc.typePassport')}</option>
+              <option value="CERTIFICATE">{translate('doc.typeCert')}</option>
+              <option value="OTHER">{translate('doc.typeOther')}</option>
             </select>
           </Field>
-          <TextField label="Document name" value={docName} onChange={setDocName} placeholder="e.g. NID front side" />
-          <Field label="File">
+          <TextField label={translate('doc.name')} value={docName} onChange={setDocName} placeholder={translate('doc.namePh')} />
+          <Field label={translate('doc.file')} hint={docFile ? docFile.name : undefined}>
             <input className="input" type="file" accept=".pdf,image/*" onChange={(e) => setDocFile(e.target.files?.[0] || null)} />
           </Field>
         </div>
         <div className="btn-row" style={{ marginTop: 12 }}>
-          <button type="button" className="btn btn--primary" onClick={handleAddDocument} disabled={!docProfileId || !docFile}>
-            <Icon path={I.upload} className="icon--sm" /> Add document (encrypted)
+          <button type="button" className="btn btn--primary" onClick={() => void handleAddDocument()} disabled={!docProfileId || !docFile}>
+            <Icon path={I.upload} className="icon--sm" />{translate('doc.addBtn')}
           </button>
         </div>
       </div>
       <div className="card">
-        <h2 className="card-title">Documents on selected profile</h2>
-        {profiles.length === 0 && <p className="hint">Create a profile first — documents belong to a profile.</p>}
-        {docProfileId && docList.length === 0 && <p className="hint">No documents on this profile yet.</p>}
+        <h2 className="card-title">{translate('doc.listTitle')}</h2>
+        <div className="form-grid" style={{ marginBottom: 12, maxWidth: 420 }}>
+          <Field label={translate('doc.profile')}>
+            <select className="select" value={docProfileId} onChange={(e) => setDocProfileId(e.target.value)}>
+              <option value="">{translate('doc.chooseProfile')}</option>
+              {profiles.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </Field>
+        </div>
+        {profiles.length === 0 && <p className="hint">{translate('doc.noneSelected')}</p>}
+        {docProfileId && docList.length === 0 && <p className="hint">{translate('doc.none')}</p>}
         <div className="stack">
           {docList.map((d: any, i: number) => (
             <div className="doc-row" key={i}>
               <span><strong>{d.name}</strong> <span className="muted">· {docTypeLabel(d.type)}</span></span>
-              {confirmDeleteDoc === i ? (
-                <span className="btn-row">
-                  <button type="button" className="btn btn--danger btn--sm" onClick={() => handleDeleteDocument(i)}>Confirm delete</button>
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => setConfirmDeleteDoc(null)}>Cancel</button>
-                </span>
-              ) : (
-                <button type="button" className="btn btn--danger btn--sm" onClick={() => setConfirmDeleteDoc(i)}><Icon path={I.trash} className="icon--sm" /> Delete</button>
-              )}
+              <button type="button" className="btn btn--danger btn--sm" onClick={() => setDeleteDocTarget({ index: i, name: d.name })}><Icon path={I.trash} className="icon--sm" />{translate('common.delete')}</button>
             </div>
           ))}
         </div>
-        <p className="hint" style={{ marginTop: 10 }}>Document contents are never shown on web pages. Autofill only uses text fields from your profile.</p>
+        <p className="hint" style={{ marginTop: 10 }}>{translate('doc.note')}</p>
       </div>
     </div>
   );
@@ -1112,85 +1376,108 @@ const Options: React.FC = () => {
   const renderSecurity = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Vault &amp; security</h1>
-        <p>Your profiles are encrypted with AES-256-GCM using a key derived from your master passphrase (PBKDF2, 100,000 rounds). The passphrase itself is never stored.</p>
+        <h1>{translate('sec.title')}</h1>
+        <p>{translate('sec.sub')}</p>
       </header>
       <div className="card">
-        <h2 className="card-title">Vault status</h2>
+        <h2 className="card-title">{translate('sec.statusTitle')}</h2>
         <p className="card-sub">
-          Unlocked session · {profiles.length} profile(s) available
-          {secSettings?.enabled && secSettings.deadline
-            ? ` · Auto-locks at ${new Date(secSettings.deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} if inactive`
+          {translatef('sec.statusUnlocked', String(profiles.length))}
+          {secSettings?.enabled && secSettings.autoLockEnabled && secSettings.deadline
+            ? ` · ` + translatef('sec.autoLockAt', new Date(secSettings.deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
             : ''}
         </p>
         <div className="btn-row">
-          <button type="button" className="btn btn--secondary" onClick={handleLock}><Icon path={I.lock} className="icon--sm" /> Lock now</button>
+          <button type="button" className="btn btn--secondary" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('sec.lockNow')}</button>
         </div>
       </div>
 
       <div className="card">
-        <h2 className="card-title">Vault Lock &amp; Security</h2>
+        <h2 className="card-title">{translate('sec.toggleTitle')}</h2>
         <p className="card-sub">
-          {secSettings?.enabled
-            ? 'On: your vault locks itself after the inactivity time below. You will need your passphrase to open it again (for example after leaving the computer).'
-            : 'Off (simpler): you unlock once while the browser is open and are not asked again during normal use. If you close and reopen the browser, you may need to unlock once more — your profiles always stay encrypted.'}
+          {secSettings?.enabled ? translate('sec.toggleOnDesc') : translate('sec.toggleOffDesc')}
         </p>
         <label className="check-row" style={{ fontSize: 14.5, fontWeight: 650, marginBottom: 12 }}>
           <input
             type="checkbox"
             checked={!!secSettings?.enabled}
-            onChange={(e) => handleToggleSecurity(e.target.checked)}
+            onChange={(e) => { if (e.target.checked) void handleToggleSecurity(true); else if (secSettings?.enabled) setSecOffConfirm(true); }}
+            aria-label={translate('sec.enableLabel')}
           />
-          Enable Vault Lock &amp; Security
+          {translate('sec.enableLabel')}
+          <span className={`tag ${secSettings?.enabled ? 'tag--ok' : 'tag--muted'}`} aria-live="polite">
+            {secSettings?.enabled ? 'ON' : 'OFF'}
+          </span>
         </label>
-        {secSettings?.enabled && (
+        <p className="hint" style={{ marginTop: 10 }}>
+          {translate('sec.toggleNote')}
+        </p>
+      </div>
+
+      <div className="card">
+        <h2 className="card-title">{translate('sec.autoTitle')}</h2>
+        <p className="card-sub">
+          {secSettings?.autoLockEnabled ? translate('sec.autoOnDesc') : translate('sec.autoOffDesc')}
+        </p>
+        <label className="check-row" style={{ fontSize: 14.5, fontWeight: 650, marginBottom: 12 }}>
+          <input
+            type="checkbox"
+            checked={!!secSettings?.autoLockEnabled}
+            onChange={(e) => handleAutoLockToggle(e.target.checked)}
+            aria-label={translate('sec.autoLabel')}
+          />
+          {translate('sec.autoLabel')}
+          <span className={`tag ${secSettings?.autoLockEnabled ? 'tag--ok' : 'tag--muted'}`} aria-live="polite">
+            {secSettings?.autoLockEnabled ? 'ON' : 'OFF'}
+          </span>
+        </label>
+        {secSettings?.autoLockEnabled && (
           <div className="form-grid">
-            <Field label="Auto-Lock After" hint="Counts down from your last activity in AbedonFill (typing, clicking, autofilling).">
+            <Field label={translate('sec.autoLockAfter')} hint={translate('sec.autoLockHint')}>
               <select
                 className="select"
                 value={secSettings.minutes}
                 onChange={(e) => handleAutoLockMinutes(Number(e.target.value))}
-                aria-label="Auto-Lock After"
+                aria-label={translate('sec.autoLockAfter')}
               >
                 {[5, 10, 15, 30].map((m) => (
-                  <option key={m} value={m}>{m} minutes</option>
+                  <option key={m} value={m}>{translatef('common.minutes', String(m))}</option>
                 ))}
               </select>
             </Field>
           </div>
         )}
         <p className="hint" style={{ marginTop: 10 }}>
-          Turning security off never unlocks a locked vault by itself — you still need your passphrase. Your profiles remain encrypted at rest in both modes.
+          {translate('sec.autoNote')}
         </p>
       </div>
       <div className="card">
-        <h2 className="card-title">Change master passphrase</h2>
-        <p className="card-sub">All profiles are re-encrypted under the new passphrase. You will use it the next time you unlock.</p>
+        <h2 className="card-title">{translate('sec.rotateTitle')}</h2>
+        <p className="card-sub">{translate('sec.rotateSub')}</p>
         <div className="form-grid">
-          <Field label="New passphrase"><input className="input" type="password" value={newPassphrase} onChange={(e) => setNewPassphrase(e.target.value)} autoComplete="new-password" /></Field>
-          <Field label="Confirm new passphrase"><input className="input" type="password" value={confirmPassphrase} onChange={(e) => setConfirmPassphrase(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label={translate('sec.newPass')}><input className="input" type="password" value={newPassphrase} onChange={(e) => setNewPassphrase(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label={translate('sec.confirmPass')}><input className="input" type="password" value={confirmPassphrase} onChange={(e) => setConfirmPassphrase(e.target.value)} autoComplete="new-password" /></Field>
         </div>
         <div className="btn-row" style={{ marginTop: 12 }}>
-          <button type="button" className="btn btn--primary" onClick={handleRotate} disabled={!newPassphrase || !confirmPassphrase}>Change passphrase</button>
+          <button type="button" className="btn btn--primary" onClick={handleRotate} disabled={rotating || !newPassphrase || !confirmPassphrase}>{translate('sec.changeBtn')}</button>
         </div>
       </div>
       <div className="card">
-        <h2 className="card-title">Recovery shares</h2>
+        <h2 className="card-title">{translate('sec.recoveryTitle')}</h2>
         <p className="card-sub">
-          Generate three recovery shares and store them offline (for example, written down and kept somewhere safe).
-          Note: recovery currently also requires your original passphrase, so treat the shares as a second safeguard — not a password reset.
+          {translate('sec.recoverySub')}
         </p>
-        <button type="button" className="btn btn--primary" onClick={handleRecovery}><Icon path={I.shield} className="icon--sm" /> Generate new recovery shares</button>
+        <button type="button" className="btn btn--primary" onClick={() => setRecoveryConfirm(true)}><Icon path={I.shield} className="icon--sm" />{translate('sec.recoveryBtn')}</button>
         {shares && (
           <div style={{ marginTop: 14 }}>
-            <span className="share-box"><code>Share 1: {shares.share1}</code></span>
-            <span className="share-box"><code>Share 2: {shares.share2}</code></span>
-            <span className="share-box"><code>Share 3: {shares.share3}</code></span>
+            <span className="share-box"><code>{translatef('sec.shareN', '1')}{shares.share1}</code></span>
+            <span className="share-box"><code>{translatef('sec.shareN', '2')}{shares.share2}</code></span>
+            <span className="share-box"><code>{translatef('sec.shareN', '3')}{shares.share3}</code></span>
             <div className="btn-row">
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => navigator.clipboard?.writeText(`AbedonFill recovery shares\n1: ${shares.share1}\n2: ${shares.share2}\n3: ${shares.share3}`)}>
-                <Icon path={I.copy} className="icon--sm" /> Copy shares
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => navigator.clipboard?.writeText(translatef('sec.copySharesText', shares.share1, shares.share2, shares.share3))}>
+                <Icon path={I.copy} className="icon--sm" />{translate('sec.copyShares')}
               </button>
-              <span className="hint">Store offline. Never share these with anyone.</span>
+              <span className="hint">{translate('sec.sharesOffline')}</span>
             </div>
           </div>
         )}
@@ -1201,58 +1488,55 @@ const Options: React.FC = () => {
   const renderBackup = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Backup &amp; restore</h1>
-        <p>Backups are encrypted files. You need both the backup file and your master passphrase to restore — keep them safe.</p>
+        <h1>{translate('bak.title')}</h1>
+        <p>{translate('bak.sub')}</p>
       </header>
       <div className="card">
-        <h2 className="card-title">Export backup</h2>
-        <p className="card-sub">Downloads one encrypted JSON file containing all your profiles.</p>
-        <button type="button" className="btn btn--primary" onClick={handleExport}><Icon path={I.download} className="icon--sm" /> Download encrypted backup</button>
+        <h2 className="card-title">{translate('ov.exportBackup')}</h2>
+        <p className="card-sub">{translate('bak.exportSub')}</p>
+        <button type="button" className="btn btn--primary" onClick={handleExport}><Icon path={I.download} className="icon--sm" />{translate('bak.exportBtn')}</button>
       </div>
       <div className="card">
-        <h2 className="card-title">Restore from backup</h2>
-        <p className="card-sub">Restored profiles are added to your vault (existing profiles are kept).</p>
+        <h2 className="card-title">{translate('bak.restoreTitle')}</h2>
+        <p className="card-sub">{translate('bak.restoreSub')}</p>
         <div className="form-grid">
-          <Field label="Backup passphrase" hint="The passphrase used when the backup was made.">
+          <Field label={translate('bak.passLabel')} hint={translate('bak.passHint')}>
             <input className="input" type="password" value={backupPassphrase} onChange={(e) => setBackupPassphrase(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Backup file">
-            <input className="input" type="file" accept="application/json,.json" onChange={(e) => handleImport(e.target.files?.[0])} />
+          <Field label={translate('bak.fileLabel')}>
+            <input className="input" type="file" accept="application/json,.json" onChange={(e) => handleRestoreFile(e.target.files?.[0])} />
           </Field>
         </div>
       </div>
       <div className="card">
-        <h2 className="card-title">Good backup habits</h2>
-        <p className="hint" style={{ margin: 0 }}>
-          • Export after adding important profiles.<br />
-          • Keep the backup file somewhere private (password manager or encrypted drive).<br />
-          • Test a restore once in a while so you know it works.<br />
-          • A backup without the passphrase cannot be opened — by design.
+        <h2 className="card-title">{translate('bak.habitsTitle')}</h2>
+        <p className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>
+          {translate('bak.habitsText')}
         </p>
       </div>
     </div>
   );
 
   const capLabel: Record<string, string> = {
-    repeatedSections: 'Repeated education / experience sections',
-    dependentDropdowns: 'Dependent dropdowns (e.g. district → upazila)',
-    customDatePicker: 'Custom date pickers',
-    fileUpload: 'File uploads',
-    captchaOtp: 'CAPTCHA / OTP — never auto-filled',
+    repeatedSections: 'af.capRepeated',
+    dependentDropdowns: 'af.capDependent',
+    customDatePicker: 'af.capDate',
+    fileUpload: 'af.capFile',
+    captchaOtp: 'af.capCaptcha',
   };
 
   const renderAutofill = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Autofill &amp; supported sites</h1>
-        <p>AbedonFill works on any form it can recognise. Some sites get dedicated handling for a smoother fill.</p>
+        <h1>{translate('af.title')}</h1>
+        <p>{translate('af.sub')}</p>
       </header>
       <div className="card">
-        <h2 className="card-title">Dedicated support</h2>
-        <p className="card-sub">Site-specific adapters improve matching for complex forms.</p>
+        <h2 className="card-title">{translate('af.dedTitle')}</h2>
+        <p className="card-sub">{translate('af.dedSub')}</p>
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>Site</th><th>Status</th><th>What it handles</th></tr></thead>
+            <thead><tr><th>{translate('af.thSite')}</th><th>{translate('af.thStatus')}</th><th>{translate('af.thHandles')}</th></tr></thead>
             <tbody>
               {sites.map((s, i) => (
                 <tr key={i}>
@@ -1261,28 +1545,26 @@ const Options: React.FC = () => {
                   <td>
                     {Object.entries(s.capabilities)
                       .filter(([, v]) => v)
-                      .map(([k]) => capLabel[k] || k)
-                      .join(' · ') || 'Basic matching'}
+                      .map(([k]) => (capLabel[k] ? translate(capLabel[k]) : k))
+                      .join(' · ') || translate('af.basicMatching')}
                   </td>
                 </tr>
               ))}
               {sites.length === 0 && (
-                <tr><td colSpan={3} className="muted">Teletalk (teletalk.gov.bd) — dedicated adapter included in this build.</td></tr>
+                <tr><td colSpan={3} className="muted">{translate('af.fallbackRow')}</td></tr>
               )}
             </tbody>
           </table>
         </div>
       </div>
       <div className="card">
-        <h2 className="card-title">Every other form</h2>
+        <h2 className="card-title">{translate('af.genericTitle')}</h2>
         <p className="hint" style={{ margin: 0 }}>
-          Basic matching reads field labels (English and Bangla) and fills only confident matches.
-          Sensitive fields (name,date of birth, NID, passport…) always wait for your approval in the popup review step.
-          Passwords, CAPTCHA, OTP and payment fields are never filled, and AbedonFill never submits a form for you.
+          {translate('af.genericText')}
         </p>
         <div className="btn-row" style={{ marginTop: 12 }}>
-          <button type="button" className="btn btn--secondary" onClick={openSidePanel}><Icon path={I.panel} className="icon--sm" /> Open side panel</button>
-          <button type="button" className="btn btn--secondary" onClick={() => go('profiles')}>Manage profiles</button>
+          <button type="button" className="btn btn--secondary" onClick={openSidePanel}><Icon path={I.panel} className="icon--sm" />{translate('af.openSidePanel')}</button>
+          <button type="button" className="btn btn--secondary" onClick={() => go('profiles')}>{translate('af.manageProfiles')}</button>
         </div>
       </div>
     </div>
@@ -1291,26 +1573,26 @@ const Options: React.FC = () => {
   const renderLanguage = () => (
     <div className="main-inner">
       <header className="page-head">
-        <h1>Language</h1>
-        <p>Choose your preferred language. Your choice is saved on this device.</p>
+        <h1>{translate('lang.title')}</h1>
+        <p>{translate('lang.sub')}</p>
       </header>
       <div className="radio-cards">
         <label className="radio-card">
           <input type="radio" name="language" checked={language === 'en'} onChange={() => handleLanguage('en')} />
           <span>
-            <span className="radio-card__title">English</span>
-            <span className="radio-card__text" style={{ display: 'block' }}>Interface language: English.</span>
+            <span className="radio-card__title">{translate('lang.enTitle')}</span>
+            <span className="radio-card__text" style={{ display: 'block' }}>{translate('lang.enText')}</span>
           </span>
         </label>
         <label className="radio-card">
           <input type="radio" name="language" checked={language === 'bn'} onChange={() => handleLanguage('bn')} />
           <span>
-            <span className="radio-card__title">বাংলা (Bangla)</span>
-            <span className="radio-card__text" style={{ display: 'block' }}>Preference saved now; full Bangla translation of every screen is in progress.</span>
+            <span className="radio-card__title">{translate('lang.bnTitle')}</span>
+            <span className="radio-card__text" style={{ display: 'block' }}>{translate('lang.bnText')}</span>
           </span>
         </label>
       </div>
-      <p className="hint">Form labels in Bangla (for example on Teletalk) are already recognised by the matcher in both languages.</p>
+      <p className="hint">{translate('lang.note')}</p>
     </div>
   );
 
@@ -1319,39 +1601,33 @@ const Options: React.FC = () => {
     return (
       <div className="main-inner">
         <header className="page-head">
-          <h1>Privacy &amp; about</h1>
-          <p>AbedonFill is a free, open-source, privacy-first extension. Your data stays on this device.</p>
+          <h1>{translate('priv.title')}</h1>
+          <p>{translate('priv.sub')}</p>
         </header>
         <div className="card">
-          <h2 className="card-title">How your data is handled</h2>
-          <p className="hint" style={{ margin: 0 }}>
-            • All profile data is stored locally (IndexedDB) and encrypted with your master passphrase.<br />
-            • No account, no server, no uploads, no tracking or analytics, no network requests.<br />
-            • Site access is requested only when you tap Inspect/Autofill, and only for that site.<br />
-            • Backups are encrypted files that only your passphrase can open.<br />
-            • Removing the extension removes its local data. Export a backup first if you want to keep it.
+          <h2 className="card-title">{translate('priv.howTitle')}</h2>
+          <p className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>
+            {translate('priv.howText')}
           </p>
         </div>
         <div className="card">
-          <h2 className="card-title">Permissions used</h2>
+          <h2 className="card-title">{translate('priv.permTitle')}</h2>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Permission</th><th>Why</th></tr></thead>
+              <thead><tr><th>{translate('priv.thPerm')}</th><th>{translate('priv.thWhy')}</th></tr></thead>
               <tbody>
-                <tr><td><code>storage</code></td><td>Save your settings and the active-profile choice.</td></tr>
-                <tr><td><code>activeTab</code> / <code>scripting</code></td><td>Read and fill the form on the tab you asked AbedonFill to work on.</td></tr>
-                <tr><td><code>sidePanel</code></td><td>Show the AbedonFill side panel.</td></tr>
-                <tr><td>Optional site access</td><td>Asked for, per site, only when you start an inspection.</td></tr>
+                <tr><td><code>storage</code></td><td>{translate('priv.pStorage')}</td></tr>
+                <tr><td><code>activeTab</code> / <code>scripting</code></td><td>{translate('priv.pScripting')}</td></tr>
+                <tr><td><code>sidePanel</code></td><td>{translate('priv.pSidePanel')}</td></tr>
+                <tr><td>{translate('priv.pOptionalName')}</td><td>{translate('priv.pOptional')}</td></tr>
               </tbody>
             </table>
           </div>
         </div>
         <div className="card">
-          <h2 className="card-title">About</h2>
-          <p className="hint" style={{ margin: 0 }}>
-            AbedonFill v{manifest.version || '0.1.0'} · Manifest V{manifest.manifest_version}<br />
-            Universal job application autofill — deepest support for Bangladesh Teletalk portals, basic matching everywhere else.<br />
-            Open source under the MIT License. See the repository LICENSE and Privacy Policy documents for details.
+          <h2 className="card-title">{translate('priv.aboutTitle')}</h2>
+          <p className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>
+            {translatef('priv.aboutText', manifest.version || '0.1.0', String(manifest.manifest_version))}
           </p>
         </div>
       </div>
@@ -1378,10 +1654,10 @@ const Options: React.FC = () => {
           <span className="brand-mark" aria-hidden="true">A</span>
           <div>
             <div className="brand-name">AbedonFill</div>
-            <div className="brand-sub">Job application autofill</div>
+            <div className="brand-sub">{translate('opt.brandSub')}</div>
           </div>
         </div>
-        <nav className="nav-list" aria-label="Main">
+        <nav className="nav-list" aria-label={translate('opt.navAria')}>
           {NAV.map((n) => (
             <button
               key={n.id}
@@ -1390,17 +1666,17 @@ const Options: React.FC = () => {
               onClick={() => go(n.id)}
               aria-current={page === n.id ? 'page' : undefined}
             >
-              <Icon path={n.icon} className="icon--sm" /> {n.label}
+              <Icon path={n.icon} className="icon--sm" /> {translate(n.labelKey)}
             </button>
           ))}
         </nav>
         <div className="sidebar-footer">
           <div className="vault-mini">
             <span className="dot dot--on" aria-hidden="true" />
-            <span className="vault-mini__text">Vault <strong>unlocked</strong></span>
+            <span className="vault-mini__text">{translate('opt.vaultUnlocked')}</span>
           </div>
           <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}>
-            <Icon path={I.lock} className="icon--sm" /> Lock vault
+            <Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}
           </button>
         </div>
       </aside>
@@ -1412,6 +1688,83 @@ const Options: React.FC = () => {
           {pageContent()}
         </div>
       </main>
+
+      <ConfirmDialog
+        open={discardOpen}
+        title={translate('dlg.discardTitle')}
+        message={translate('dlg.discardMsg')}
+        confirmLabel={translate('dlg.discardBtn')}
+        cancelLabel={translate('dlg.keepEditing')}
+        danger
+        onConfirm={() => {
+          const action = pendingActionRef.current;
+          pendingActionRef.current = null;
+          setDiscardOpen(false);
+          setEditorSnapshot(JSON.stringify(form)); // proceed without re-triggering the guard
+          action?.();
+        }}
+        onCancel={() => { pendingActionRef.current = null; setDiscardOpen(false); }}
+      />
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title={translate('dlg.deleteProfileTitle')}
+        message={deleteTarget ? translatef('dlg.deleteProfileMsg', deleteTarget.label) : ''}
+        confirmLabel={translate('common.delete')}
+        danger
+        busy={deleting}
+        onConfirm={handleDeleteConfirmed}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!pendingRemove}
+        title={translate('dlg.removeEntryTitle')}
+        message={translate('dlg.removeEntryMsg')}
+        confirmLabel={translate('common.delete')}
+        danger
+        onConfirm={() => { if (pendingRemove) applyRemove(pendingRemove.kind, pendingRemove.index); setPendingRemove(null); }}
+        onCancel={() => setPendingRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={!!deleteDocTarget}
+        title={translate('dlg.deleteDocTitle')}
+        message={deleteDocTarget ? translatef('dlg.deleteDocMsg', deleteDocTarget.name) : ''}
+        confirmLabel={translate('common.delete')}
+        danger
+        onConfirm={async () => { if (deleteDocTarget) { await handleDeleteDocument(deleteDocTarget.index); setDeleteDocTarget(null); } }}
+        onCancel={() => setDeleteDocTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!pendingRestore}
+        title={translate('dlg.restoreTitle')}
+        message={pendingRestore ? translatef('dlg.restoreMsg', pendingRestore.fileName) : ''}
+        confirmLabel={translate('dlg.restoreBtn')}
+        busy={restoring}
+        onConfirm={handleRestoreConfirmed}
+        onCancel={() => setPendingRestore(null)}
+      />
+
+      <ConfirmDialog
+        open={secOffConfirm}
+        title={translate('dlg.secOffTitle')}
+        message={translate('dlg.secOffMsg')}
+        confirmLabel={translate('dlg.secOffBtn')}
+        danger
+        onConfirm={async () => { setSecOffConfirm(false); await handleToggleSecurity(false); }}
+        onCancel={() => setSecOffConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={recoveryConfirm}
+        title={translate('dlg.recoveryTitle')}
+        message={translate('dlg.recoveryMsg')}
+        confirmLabel={translate('dlg.recoveryBtn')}
+        onConfirm={async () => { setRecoveryConfirm(false); await handleRecovery(); }}
+        onCancel={() => setRecoveryConfirm(false)}
+      />
     </div>
   );
 };

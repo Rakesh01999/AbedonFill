@@ -14,55 +14,16 @@ import {
   onVaultLockBroadcast,
   type ProfileSummary,
 } from '@/shared/autofill-client';
+import { translate, translatef, useLanguage } from '@/localization/i18n';
 
 /**
  * Popup UI — Select Profile → Inspect Current Page → Review → Autofill.
  * All strings live in `T` so Bangla localization can be wired in one place
  * (the i18n catalog is not yet connected to this popup — do not claim otherwise).
  */
-const T = {
-  appTagline: 'Fill job applications from your saved profiles.',
-  vaultLocked: 'Vault locked',
-  vaultLockedHint: 'Enter your master passphrase to continue.',
-  vaultCreateHint: 'Set a master passphrase to create your encrypted vault.',
-  passphraseLabel: 'Master passphrase',
-  passphrasePlaceholder: 'Master passphrase',
-  unlock: 'Unlock',
-  createVault: 'Create vault & unlock',
-  lockNote: 'Your information is encrypted and stays on this device. There is no password recovery if you lose the passphrase, so keep it safe.',
-  lock: 'Lock',
-  step1: 'Profile',
-  step2: 'Inspect page',
-  step3: 'Review & fill',
-  searchPlaceholder: 'Search by name or mobile…',
-  activeProfile: 'Active profile',
-  noProfilesTitle: 'No profiles yet',
-  noProfilesText: 'Create a profile once, then fill applications in seconds.',
-  createProfile: 'Create a profile',
-  inspectButton: 'Inspect this page',
-  inspectHint: 'AbedonFill needs access to this site to read the form. Nothing is uploaded.',
-  inspecting: 'Looking at this page…',
-  buildingPlan: 'Checking which fields match your profile…',
-  noFields: 'No form fields found on this page. Open an application form and try again.',
-  noMatches: 'No fields on this page match your profile yet.',
-  fillButton: 'Fill the form',
-  filling: 'Filling…',
-  reviewHint: 'Fields marked “Needs review” belong to you — tick “Fill” only for ones you want to complete. Sensitive values are never shown here.',
-  chipReady: 'Ready',
-  chipReview: 'Needs review',
-  chipSkipped: 'Skipped',
-  approveLabel: 'Fill',
-  manageProfiles: 'Manage profiles',
-  openSidePanel: 'Open side panel',
-  reinspect: 'Inspect again',
-  doneSummary: (filled: number, total: number, review: number) =>
-    `Filled ${filled} of ${total} fields.` +
-    (review > 0 ? ` ${review} left unfilled for your review (inspect again to approve them).` : ''),
-  summaryLine: (ready: number, review: number, skipped: number) =>
-    `${ready} ready` + (review ? ` · ${review} need review` : '') + (skipped ? ` · ${skipped} skipped` : ''),
-};
 
 const ACTIVE_PROFILE_KEY = 'activeProfileId';
+// All user-facing strings come from localization/i18n.ts (single catalog).
 
 /* Inline SVG icons (Lucide-style geometry, currentColor, no icon library). */
 const Icon = ({ path, className = 'icon' }: { path: React.ReactNode; className?: string }) => (
@@ -95,11 +56,12 @@ interface InspectedState {
 const chipClass = (status: string) =>
   status === 'Confirmed' ? 'chip chip--ready' : status === 'Needs review' ? 'chip chip--review' : 'chip chip--skipped';
 const chipText = (status: string) =>
-  status === 'Confirmed' ? T.chipReady : status === 'Needs review' ? T.chipReview : T.chipSkipped;
+  status === 'Confirmed' ? translate('popup.chipReady') : status === 'Needs review' ? translate('popup.chipReview') : translate('popup.chipSkipped');
 const rowClass = (status: string) =>
   `review-row ${status === 'Confirmed' ? 'review-row--ready' : status === 'Needs review' ? 'review-row--review' : 'review-row--skipped'}`;
 
 export const Popup: React.FC = () => {
+  const [, langReady] = useLanguage();
   const [initialized, setInitialized] = React.useState<boolean | null>(null);
   const [unlocked, setUnlocked] = React.useState(false);
   const [passphrase, setPassphrase] = React.useState('');
@@ -143,7 +105,7 @@ export const Popup: React.FC = () => {
         setSuccess('');
         setProfiles([]);
         if (reason === 'auto') {
-          setError('Your vault locked automatically after a period of inactivity. Enter your passphrase to continue.');
+          setError(translate('popup.autoLocked'));
         }
       }
     });
@@ -169,7 +131,7 @@ export const Popup: React.FC = () => {
       setPassphrase('');
       await refreshProfiles();
     } catch (e) {
-      setError((e as Error).message || 'Wrong passphrase. Please try again.');
+      setError((e as Error).message || translate('popup.wrongPassphrase'));
     } finally {
       setBusy(false);
     }
@@ -195,16 +157,16 @@ export const Popup: React.FC = () => {
     setBusy(true);
     try {
       const tab = await getActiveTab();
-      if (!tab.id) throw new Error('No active tab found. Open the application form tab first.');
+      if (!tab.id) throw new Error(translate('popup.errNoTab'));
       await ensureHostPermissionForUrl(tab.url);
-      setStatusHint(T.inspecting);
+      setStatusHint(translate('popup.inspecting'));
       const fields = await inspectTab(tab.id);
       if (!fields.length) {
         resetInspection();
-        setError(T.noFields);
+        setError(translate('popup.noFields'));
         return;
       }
-      setStatusHint(T.buildingPlan);
+      setStatusHint(translate('popup.buildingPlan'));
       const domain = (() => { try { return tab.url ? new URL(tab.url).hostname : ''; } catch { return ''; } })();
       const { fillPlan, action } = await requestFillPlan(domain, fields, activeId || undefined);
       setInspected({ tabId: tab.id, domain, plan: fillPlan, action });
@@ -230,7 +192,7 @@ export const Popup: React.FC = () => {
       const outcome = await executeFillPlan(inspected.tabId, entries, activeId || undefined, inspected.action);
       const stillReview = entries.filter((e: any) => e.status === 'Needs review').length;
       resetInspection();
-      setSuccess(T.doneSummary(outcome.filled, outcome.total, stillReview));
+      setSuccess(translatef('popup.doneSummary', String(outcome.filled), String(outcome.total)) + (stillReview > 0 ? translatef('popup.doneReviewLeft', String(stillReview)) : ''));
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -260,10 +222,10 @@ export const Popup: React.FC = () => {
     };
   }, [inspected]);
 
-  if (initialized === null) {
+  if (initialized === null || !langReady) {
     return (
       <div className="popup">
-        <div className="loading-wrap"><span className="spinner" aria-hidden="true" /><span>Loading…</span></div>
+        <div className="loading-wrap"><span className="spinner" aria-hidden="true" /><span>{translate('common.loading')}</span></div>
       </div>
     );
   }
@@ -276,21 +238,21 @@ export const Popup: React.FC = () => {
           <span className="brand-mark" aria-hidden="true">A</span>
           <div className="popup__heading">
             <h1 className="popup__title">AbedonFill</h1>
-            <p className="popup__tagline">{T.appTagline}</p>
+            <p className="popup__tagline">{translate('popup.tagline')}</p>
           </div>
         </header>
 
         <section className="popup__section" aria-labelledby="vault-heading">
           <h2 id="vault-heading" className="section-title">
-            <Icon path={I.lock} className="icon--sm" /> {T.vaultLocked}
+            <Icon path={I.lock} className="icon--sm" /> {translate('popup.vaultLocked')}
           </h2>
-          <p className="hint">{initialized ? T.vaultLockedHint : T.vaultCreateHint}</p>
-          <label className="field-label" htmlFor="passphrase-input">{T.passphraseLabel}</label>
+          <p className="hint">{initialized ? translate('popup.vaultLockedHint') : translate('popup.vaultCreateHint')}</p>
+          <label className="field-label" htmlFor="passphrase-input">{translate('popup.passphraseLabel')}</label>
           <div className="input-wrap">
             <input
               id="passphrase-input"
               type={showPassword ? 'text' : 'password'}
-              placeholder={T.passphrasePlaceholder}
+              placeholder={translate('popup.passphrasePlaceholder')}
               value={passphrase}
               onChange={(e) => setPassphrase(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && passphrase && handleUnlock()}
@@ -302,7 +264,7 @@ export const Popup: React.FC = () => {
               type="button"
               className="eye-btn"
               onClick={() => setShowPassword(!showPassword)}
-              aria-label={showPassword ? 'Hide passphrase' : 'Show passphrase'}
+              aria-label={showPassword ? translate('popup.hidePassphrase') : translate('popup.showPassphrase')}
             >
               <Icon path={showPassword ? I.eyeOff : I.eye} className="icon--sm" />
             </button>
@@ -314,10 +276,10 @@ export const Popup: React.FC = () => {
           )}
           <button type="button" onClick={handleUnlock} disabled={busy || !passphrase} className="btn btn--primary">
             {busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.lock} className="icon--sm" />}
-            {initialized ? T.unlock : T.createVault}
+            {initialized ? translate('popup.unlock') : translate('popup.createVault')}
           </button>
           <p className="lock-note">
-            <Icon path={I.shield} className="icon--sm" /><span>{T.lockNote}</span>
+            <Icon path={I.shield} className="icon--sm" /><span>{translate('popup.lockNote')}</span>
           </p>
         </section>
       </div>
@@ -331,10 +293,10 @@ export const Popup: React.FC = () => {
         <span className="brand-mark" aria-hidden="true">A</span>
         <div className="popup__heading">
           <h1 className="popup__title">AbedonFill</h1>
-          <p className="popup__tagline">{T.appTagline}</p>
+          <p className="popup__tagline">{translate('popup.tagline')}</p>
         </div>
-        <button type="button" className="icon-btn" onClick={handleLock} aria-label="Lock vault">
-          <Icon path={I.lock} className="icon--sm" /> {T.lock}
+        <button type="button" className="icon-btn" onClick={handleLock} aria-label={translate('opt.lockVault')}>
+          <Icon path={I.lock} className="icon--sm" /> {translate('common.lock')}
         </button>
       </header>
 
@@ -352,15 +314,15 @@ export const Popup: React.FC = () => {
       {/* Step 1 — Profile */}
       <section className="popup__section" aria-labelledby="profile-heading">
         <h2 id="profile-heading" className={`section-title${inspected ? ' section-title--done' : ''}`}>
-          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '1'}</span> {T.step1}
+          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '1'}</span> {translate('popup.stepProfile')}
         </h2>
         {profiles.length === 0 ? (
           <div className="empty-card">
             <span className="empty-icon"><Icon path={I.user} className="icon--lg" /></span>
-            <p className="empty-card__title">{T.noProfilesTitle}</p>
-            <p className="empty-card__text">{T.noProfilesText}</p>
+            <p className="empty-card__title">{translate('popup.noProfilesTitle')}</p>
+            <p className="empty-card__text">{translate('popup.noProfilesText')}</p>
             <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
-              {T.createProfile}
+              {translate('popup.createProfile')}
             </button>
           </div>
         ) : (
@@ -370,13 +332,13 @@ export const Popup: React.FC = () => {
               <input
                 type="search"
                 className="search-input"
-                placeholder={T.searchPlaceholder}
+                placeholder={translate('popup.searchPlaceholder')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                aria-label="Search profiles"
+                aria-label={translate('popup.searchAria')}
               />
             </div>
-            <label className="field-label" htmlFor="profile-select">{T.activeProfile}</label>
+            <label className="field-label" htmlFor="profile-select">{translate('popup.activeProfile')}</label>
             <select
               id="profile-select"
               className="select"
@@ -389,7 +351,7 @@ export const Popup: React.FC = () => {
                 </option>
               ))}
             </select>
-            {filtered.length === 0 && <p className="hint">No profiles match your search.</p>}
+            {filtered.length === 0 && <p className="hint">{translate('popup.noMatch')}</p>}
           </>
         )}
       </section>
@@ -397,7 +359,7 @@ export const Popup: React.FC = () => {
       {/* Step 2 — Inspect */}
       <section className="popup__section" aria-labelledby="inspect-heading">
         <h2 id="inspect-heading" className={`section-title${inspected ? ' section-title--done' : ''}`}>
-          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '2'}</span> {T.step2}
+          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '2'}</span> {translate('popup.stepInspect')}
         </h2>
         <button
           type="button"
@@ -406,9 +368,9 @@ export const Popup: React.FC = () => {
           disabled={busy || profiles.length === 0}
         >
           {busy && !inspected ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.scan} />}
-          {inspected ? T.reinspect : T.inspectButton}
+          {inspected ? translate('popup.inspectAgain') : translate('popup.inspectButton')}
         </button>
-        {!inspected && <p className="hint">{T.inspectHint}</p>}
+        {!inspected && <p className="hint">{translate('popup.inspectHint')}</p>}
         {statusHint && <p className="hint" role="status" aria-live="polite">{statusHint}</p>}
       </section>
 
@@ -416,13 +378,13 @@ export const Popup: React.FC = () => {
       {inspected && (
         <section className="popup__section" aria-labelledby="review-heading">
           <h2 id="review-heading" className="section-title">
-            <span className="step-num" aria-hidden="true">3</span> {T.step3}
+            <span className="step-num" aria-hidden="true">3</span> {translate('popup.stepReview')}
           </h2>
           {inspected.plan.length === 0 ? (
-            <p className="hint">{T.noMatches}</p>
+            <p className="hint">{translate('popup.noMatches')}</p>
           ) : (
             <>
-              <p className="review-summary">{T.summaryLine(counts.ready, counts.review, counts.skipped)}</p>
+              <p className="review-summary">{translatef('popup.summaryLine', String(counts.ready), String(counts.review), String(counts.skipped))}</p>
               <ul className="review-list">
                 {inspected.plan.map((e: any, i: number) => (
                   <li key={i} className={rowClass(e.status)}>
@@ -441,17 +403,17 @@ export const Popup: React.FC = () => {
                             )
                           }
                         />
-                        {T.approveLabel}
+                        {translate('popup.approveLabel')}
                       </label>
                     )}
                     <span className={chipClass(e.status)}>{chipText(e.status)}</span>
                   </li>
                 ))}
               </ul>
-              {counts.review > 0 && <p className="hint">{T.reviewHint}</p>}
+              {counts.review > 0 && <p className="hint">{translate('popup.reviewHint')}</p>}
               <button type="button" className="btn btn--primary" onClick={handleFill} disabled={busy}>
                 {busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.wand} className="icon--sm" />}
-                {busy ? T.filling : T.fillButton}
+                {busy ? translate('popup.filling') : translate('popup.fillButton')}
               </button>
             </>
           )}
@@ -459,12 +421,12 @@ export const Popup: React.FC = () => {
       )}
 
       {/* Navigation */}
-      <nav className="popup__nav" aria-label="Manage">
+      <nav className="popup__nav" aria-label={translate('popup.manageProfiles')}>
         <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
-          <Icon path={I.settings} className="icon--sm" /> {T.manageProfiles}
+          <Icon path={I.settings} className="icon--sm" /> {translate('popup.manageProfiles')}
         </button>
         <button type="button" className="btn btn--secondary" onClick={openSidePanel}>
-          <Icon path={I.panel} className="icon--sm" /> {T.openSidePanel}
+          <Icon path={I.panel} className="icon--sm" /> {translate('popup.openSidePanel')}
         </button>
       </nav>
     </div>
@@ -473,8 +435,8 @@ export const Popup: React.FC = () => {
 
 function friendlyError(e: unknown): string {
   const msg = (e as Error)?.message || String(e);
-  if (/permission/i.test(msg)) return 'Site access was not allowed. AbedonFill needs permission to read this form — tap “Inspect this page” and choose Allow.';
-  if (/Cannot access|No active tab|Cannot run on/.test(msg)) return 'Open a job application form in this tab first, then tap “Inspect this page”.';
+  if (/permission/i.test(msg)) return translate('popup.errPermission');
+  if (/Cannot access|No active tab|Cannot run on/.test(msg)) return translate('popup.errOpenForm');
   return msg;
 }
 

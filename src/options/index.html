@@ -168,18 +168,38 @@
       .step-card__text { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--color-text-muted); }
 
       /* ---------- Profiles ---------- */
-      .profiles-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
-      .profile-list { display: flex; flex-direction: column; gap: 8px; }
-      .profile-item {
-        width: 100%; text-align: left; cursor: pointer;
-        border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #fff;
-        padding: 11px 12px; display: flex; flex-direction: column; gap: 2px; transition: border-color .15s ease, background .15s ease;
+      /* Two columns: saved-profile panel (sticky) + editor. The panel gets
+         enough width for names/metadata and the horizontal action row. */
+      .profiles-layout {
+        display: grid;
+        grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
       }
-      .profile-item:hover { border-color: var(--color-border-strong); background: var(--color-secondary); }
-      .profile-item.active { border-color: var(--color-primary); background: var(--color-primary-soft); }
-      .profile-item:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--color-primary); }
-      .profile-item__name { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .profile-item__sub { font-size: 12px; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* Sticky needs: no overflow/height trap on ancestors (verified: none),
+         align-items:start so the item is content-height (not stretched),
+         and a top offset below the viewport edge. */
+      .profile-list-panel { position: sticky; top: 24px; }
+      .profile-row {
+        display: flex; flex-direction: column; gap: 6px;
+        padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+        background: #fff; transition: border-color .15s ease, background .15s ease;
+      }
+      .profile-row:hover { border-color: var(--color-border-strong); background: var(--color-secondary); }
+      .profile-row__meta { min-width: 0; }
+      .profile-row__name { font-size: 13.5px; font-weight: 650; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .profile-row__sub { font-size: 12px; line-height: 1.3; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* Deliberate 3-column grid: buttons never wrap, overlap or shrink unevenly;
+         equal widths in every card and every language. */
+      .profile-row__actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+      .profile-row__actions .btn {
+        min-width: 0; min-height: 30px; padding: 5px 4px; gap: 4px;
+        font-size: 12px; white-space: nowrap;
+        align-items: center; justify-content: center;
+        overflow: hidden;
+      }
+      .profile-row__actions .icon { flex: 0 0 auto; width: 13px; height: 13px; }
+      .profile-row__actions .btn__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .repeat-block { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--color-secondary); }
       .repeat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
       .repeat-head__title { font-size: 13px; font-weight: 700; }
@@ -233,11 +253,55 @@
       .loading-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--color-text-muted); font-size: 13.5px; }
       @keyframes spin { to { transform: rotate(360deg); } }
 
+      /* ---------- Modals & dialogs ---------- */
+      .modal-overlay {
+        position: fixed; inset: 0; z-index: 60;
+        background: rgba(15, 23, 42, .5);
+        display: grid; place-items: center; padding: 18px;
+        overflow-y: auto;
+      }
+      .modal-panel {
+        background: #fff; border-radius: 14px; width: 100%;
+        box-shadow: 0 18px 44px rgba(15, 23, 42, .22);
+        display: flex; flex-direction: column; max-height: calc(100vh - 36px);
+      }
+      .modal-panel--sm { max-width: 430px; }
+      .modal-panel--md { max-width: 560px; }
+      .modal-panel--lg { max-width: 920px; }
+      .modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 0; }
+      .modal-head__text { flex: 1; min-width: 0; }
+      .modal-title { margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -.01em; }
+      .modal-desc { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--color-text-muted); }
+      .modal-close {
+        flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 32px;
+        border: 1px solid var(--color-border); border-radius: 8px; background: #fff;
+        color: var(--color-text-muted); cursor: pointer;
+      }
+      .modal-close:hover { background: var(--color-secondary); color: var(--color-text); }
+      .modal-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+      .modal-body { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+      .modal-foot {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        padding: 14px 20px 18px; border-top: 1px solid var(--color-border);
+      }
+      .modal-foot .spacer { flex: 1; }
+      .confirm-icon {
+        width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center;
+        border-radius: 50%; background: var(--color-error-soft); color: var(--color-error);
+      }
+      @media (max-width: 640px) {
+        .modal-overlay { place-items: end center; padding: 10px; }
+        .modal-panel { max-height: calc(100vh - 20px); border-radius: 14px; }
+        .modal-foot .btn { flex: 1 1 auto; }
+      }
+
       /* ---------- Responsive ---------- */
-      @media (max-width: 1020px) {
-        .profiles-layout { grid-template-columns: 1fr; }
-        .profile-list { flex-direction: row; flex-wrap: wrap; }
-        .profile-item { width: auto; flex: 1 1 200px; }
+      /* Below the desktop range the editor would get too narrow beside the
+         panel: go single-column and reset sticky (it would pin the panel over
+         the editor on short screens). */
+      @media (max-width: 1200px) {
+        .profiles-layout { grid-template-columns: minmax(0, 1fr); }
+        .profile-list-panel { position: static; top: auto; }
       }
       @media (max-width: 860px) {
         .app-layout { flex-direction: column; }

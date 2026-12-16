@@ -11,10 +11,12 @@ import {
   onVaultLockBroadcast,
   type ProfileSummary,
 } from '@/shared/autofill-client';
+import { translate, translatef, useLanguage } from '@/localization/i18n';
 
 const ACTIVE_PROFILE_KEY = 'activeProfileId';
 
 const SidePanel: React.FC = () => {
+  const [, langReady] = useLanguage();
   const [unlocked, setUnlocked] = React.useState<boolean | null>(null);
   const [profiles, setProfiles] = React.useState<ProfileSummary[]>([]);
   const [activeId, setActiveId] = React.useState('');
@@ -63,7 +65,7 @@ const SidePanel: React.FC = () => {
       setDomain((() => { try { return tab.url ? new URL(tab.url).hostname : ''; } catch { return ''; } })());
       const detected = await inspectTab(tab.id);
       setFields(detected);
-      setStatus(detected.length ? `Detected ${detected.length} fields.` : 'No form fields detected on this page.');
+      setStatus(detected.length ? translatef('side.detected', String(detected.length)) : translate('side.noFields'));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -78,8 +80,8 @@ const SidePanel: React.FC = () => {
     try {
       const outcome = await executeAutofill(tabId, domain, fields, activeId || undefined);
       setStatus(
-        `Filled ${outcome.filled} of ${outcome.total} fields` +
-          (outcome.needsReview ? ` (${outcome.needsReview} need review in the fill plan)` : ''),
+        translatef('side.filledSummary', String(outcome.filled), String(outcome.total)) +
+          (outcome.needsReview ? translatef('side.reviewLeft', String(outcome.needsReview)) : ''),
       );
     } catch (e) {
       setError((e as Error).message);
@@ -92,22 +94,22 @@ const SidePanel: React.FC = () => {
     <div className="sidepanel">
       <div>
         <h1 className="sidepanel__title">AbedonFill</h1>
-        <p className="sidepanel__subtitle">Job application autofill</p>
+        <p className="sidepanel__subtitle">{translate('side.subtitle')}</p>
       </div>
 
-      {unlocked === null && <p className="sidepanel__status">Loading…</p>}
+      {(unlocked === null || !langReady) && <p className="sidepanel__status">{translate('common.loading')}</p>}
 
       {unlocked === false && (
         <p className="sidepanel__status">
-          Vault is locked. Unlock it from the AbedonFill popup first, then reopen this panel.
+          {translate('side.lockedText')}
         </p>
       )}
 
-      {unlocked && (
+      {unlocked && langReady && (
         <>
           {profiles.length > 0 ? (
             <>
-              <label className="sidepanel__label" htmlFor="sidepanel-profile">Profile</label>
+              <label className="sidepanel__label" htmlFor="sidepanel-profile">{translate('side.profile')}</label>
               <select
                 id="sidepanel-profile"
                 className="sidepanel__select"
@@ -125,11 +127,11 @@ const SidePanel: React.FC = () => {
               </select>
             </>
           ) : (
-            <p className="sidepanel__status">No profiles saved yet — create one from Manage Profiles in the popup.</p>
+            <p className="sidepanel__status">{translate('side.noProfiles')}</p>
           )}
 
           <button type="button" className="sidepanel__btn sidepanel__btn--secondary" onClick={handleInspect} disabled={busy}>
-            Inspect page
+            {translate('side.inspect')}
           </button>
 
           {fields.length > 0 && (
@@ -149,7 +151,7 @@ const SidePanel: React.FC = () => {
             onClick={handleFill}
             disabled={busy || tabId === null || fields.length === 0 || profiles.length === 0}
           >
-            Fill confirmed fields
+            {translate('side.fill')}
           </button>
         </>
       )}

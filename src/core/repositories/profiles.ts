@@ -19,6 +19,12 @@ import {
   RecoveryKeyMaterial,
   generateRecoveryKeyMaterial,
   zeroizeRecoveryMaterial,
+  generateDeviceKey,
+  importDataKey,
+  wrapKeyForStorage,
+  unwrapKeyFromStorage,
+  deriveKeyBits,
+  type WrappedKeyBlob,
 } from '@/core/crypto/crypto';
 import { WrongPassphraseError, CorruptedDataError } from '@/core/errors';
 
@@ -38,6 +44,8 @@ export type VaultLockState = 'locked' | 'unlocked';
 export class ProfilesRepository {
   private db: ReturnType<typeof getVaultDatabase>;
   private vaultKey: CryptoKey | null = null;
+  /** Raw data-key bytes kept only in memory (needed to re-wrap between modes). */
+  private dataKeyRaw: ArrayBuffer | null = null;
   private lockState: VaultLockState = 'locked';
   private readonly SESSION_LIFETIME_MS = 30 * 60 * 1000; // 30 minutes
   private recoveryMaterial: RecoveryKeyMaterial | null = null;
@@ -75,6 +83,7 @@ export class ProfilesRepository {
       const salt = crypto.getRandomValues(new Uint8Array(16));
       await db.vault.put({ id: 'metadata', salt, sessionVersion: 0, keyVersion: 0 }, 'metadata');
       this.vaultKey = await deriveKey(masterPassword, salt.buffer);
+      this.dataKeyRaw = await deriveKeyBits(masterPassword, salt.buffer);
 
       // Create persistent AES-GCM authenticated verifier: encrypt a constant
       // string so that subsequent initialize() calls can verify the passphrase
@@ -107,7 +116,34 @@ export class ProfilesRepository {
         throw new WrongPassphraseError('Invalid vault salt encoding');
       }
     }
+    // Vault whose data key is wrapped (rather than being the PBKDF2 output
+    // directly): unwrap with the passphrase-derived KEK. A wrong passphrase
+    // fails AES-GCM authentication of the wrap.
+    if (metadata.passwordWrapped) {
+      const kek = await deriveKey(masterPassword, saltArrayBuffer);
+      let raw: ArrayBuffer;
+      try {
+        raw = await unwrapKeyFromStorage(kek, metadata.passwordWrapped as WrappedKeyBlob);
+      } catch {
+        throw new WrongPassphraseError('Incorrect master passphrase');
+      }
+      const key = await importDataKey(raw);
+      if (metadata.verifier) {
+        try {
+          const [encryptedBlob, iv] = String(metadata.verifier).split('|');
+          await decryptString(key, encryptedBlob, iv);
+        } catch {
+          throw new WrongPassphraseError('Incorrect master passphrase');
+        }
+      }
+      this.dataKeyRaw = raw;
+      this.vaultKey = key;
+      this.lockState = 'unlocked';
+      return;
+    }
+
     this.vaultKey = await deriveKey(masterPassword, saltArrayBuffer);
+    this.dataKeyRaw = await deriveKeyBits(masterPassword, saltArrayBuffer);
 
     // ---- Passphrase verification using persistent AES-GCM authenticated verifier ----
     // The verifier is a small authenticated blob stored in vault metadata.
@@ -222,6 +258,155 @@ export class ProfilesRepository {
     return 'initialized';
   }
 
+  /* ========================================================================
+   * Convenience Mode (device-local key) & mode switching
+   * ====================================================================== */
+
+  /** Normalize the salt stored in metadata to an ArrayBuffer. */
+  private async saltArrayBuffer(): Promise<ArrayBuffer> {
+    const salt = await this.getVaultSalt();
+    return salt.buffer.slice(0, salt.byteLength) as ArrayBuffer;
+  }
+
+  /** Get (or create) the non-extractable device key stored in IndexedDB. */
+  private async getDeviceKey(create: boolean): Promise<CryptoKey | null> {
+    const record = await this.db.vault.get('deviceKey');
+    if (record?.key instanceof CryptoKey) return record.key as CryptoKey;
+    if (!create) return null;
+    const key = await generateDeviceKey();
+    await this.db.vault.put({ id: 'deviceKey', key, createdAt: new Date().toISOString() }, 'deviceKey');
+    return key;
+  }
+
+  /** Adopt an unwrapped data key (non-extractable CryptoKey + in-memory raw). */
+  private async adoptDataKey(raw: ArrayBuffer): Promise<void> {
+    this.dataKeyRaw = raw.slice(0);
+    this.vaultKey = await importDataKey(raw);
+    this.lockState = 'unlocked';
+  }
+
+  private async makeVerifier(key: CryptoKey): Promise<string> {
+    const { encryptedBlob, iv } = await encryptString(key, 'AbedonFill-Vault-Verifier-V1');
+    return `${encryptedBlob}|${iv}`;
+  }
+
+  /** Create a brand-new vault whose random data key is wrapped by the device key. */
+  async createConvenienceVault(): Promise<void> {
+    const raw = crypto.getRandomValues(new Uint8Array(32)).buffer;
+    const key = await importDataKey(raw);
+    const deviceKey = await this.getDeviceKey(true);
+    if (!deviceKey) throw new Error('Device key unavailable');
+    const deviceWrapped = await wrapKeyForStorage(deviceKey, raw);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const verifier = await this.makeVerifier(key);
+    await this.db.vault.put(
+      { id: 'metadata', salt, sessionVersion: 0, keyVersion: 0, verifier, deviceWrapped },
+      'metadata',
+    );
+    this.dataKeyRaw = raw.slice(0);
+    this.vaultKey = key;
+    this.lockState = 'unlocked';
+  }
+
+  /** Open the vault in Convenience Mode using the device-local key.
+   *  Creates a vault on first run. Throws for a legacy password-only vault
+   *  (one master-passphrase unlock is needed to migrate it). */
+  async initializeConvenience(): Promise<void> {
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata) {
+      await this.createConvenienceVault();
+      return;
+    }
+    const deviceKey = await this.getDeviceKey(false);
+    if (metadata.deviceWrapped && deviceKey) {
+      try {
+        const raw = await unwrapKeyFromStorage(deviceKey, metadata.deviceWrapped as WrappedKeyBlob);
+        await this.adoptDataKey(raw);
+        return;
+      } catch {
+        throw new WrongPassphraseError('Stored vault key could not be opened on this device');
+      }
+    }
+    throw new WrongPassphraseError('This vault needs your master passphrase once before Convenience Mode can start');
+  }
+
+  /** True when a device-wrapped data key exists (Convenience Mode can open without a passphrase). */
+  async hasDeviceWrap(): Promise<boolean> {
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata?.deviceWrapped) return false;
+    return (await this.getDeviceKey(false)) !== null;
+  }
+
+  /** True when a passphrase-wrapped data key exists (Protected Mode). */
+  async hasPasswordWrap(): Promise<boolean> {
+    const metadata = await this.db.vault.get('metadata');
+    return !!metadata?.passwordWrapped;
+  }
+
+  /** Switch the current (unlocked) vault to Convenience Mode: wrap the data key
+   *  with the device key and drop the password wrap. Does not change data. */
+  async enableConvenienceMode(): Promise<void> {
+    if (!this.vaultKey || !this.dataKeyRaw) {
+      throw new Error('Vault must be unlocked to change security mode');
+    }
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata?.salt) throw new Error('Vault metadata unavailable');
+    const deviceKey = await this.getDeviceKey(true);
+    if (!deviceKey) throw new Error('Device key unavailable');
+    const deviceWrapped = await wrapKeyForStorage(deviceKey, this.dataKeyRaw);
+    const next = { ...metadata, deviceWrapped, verifier: metadata.verifier ?? (await this.makeVerifier(this.vaultKey)) };
+    delete next.passwordWrapped;
+    await this.db.vault.put({ ...next, id: 'metadata' }, 'metadata');
+  }
+
+  /** Switch the current (unlocked) vault to Protected Mode: wrap the data key
+   *  with a passphrase-derived KEK and remove the device wrap/key so the
+   *  convenience key can no longer open the vault. */
+  async enablePasswordProtection(masterPassword: string): Promise<void> {
+    if (!this.vaultKey || !this.dataKeyRaw) {
+      throw new Error('Vault must be unlocked to change security mode');
+    }
+    if (!masterPassword || masterPassword.length < 8) {
+      throw new Error('Master passphrase must be at least 8 characters');
+    }
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata?.salt) throw new Error('Vault metadata unavailable');
+    const salt = await this.saltArrayBuffer();
+    const kek = await deriveKey(masterPassword, salt);
+    if (metadata.passwordWrapped) {
+      // Verify the provided passphrase against the existing protection.
+      try {
+        const existingRaw = await unwrapKeyFromStorage(kek, metadata.passwordWrapped as WrappedKeyBlob);
+        if (existingRaw.byteLength !== this.dataKeyRaw.byteLength) throw new Error('mismatch');
+      } catch {
+        throw new WrongPassphraseError('Incorrect master passphrase');
+      }
+    }
+    const passwordWrapped = await wrapKeyForStorage(kek, this.dataKeyRaw);
+    const next = { ...metadata, passwordWrapped, verifier: metadata.verifier ?? (await this.makeVerifier(this.vaultKey)) };
+    delete next.deviceWrapped;
+    await this.db.vault.put({ ...next, id: 'metadata' }, 'metadata');
+    await this.db.vault.delete('deviceKey');
+  }
+
+  /** Copy of the in-memory raw data key (for wrapping a portable backup). Null when locked/legacy. */
+  copyDataKeyRaw(): ArrayBuffer | null {
+    return this.dataKeyRaw ? this.dataKeyRaw.slice(0) : null;
+  }
+
+  /** Try to unwrap the stored data key with a given KEK (backup restore helper).
+   *  Returns an AES-GCM key or null. Does not change the vault lock state. */
+  async unwrapDataKeyWith(kek: CryptoKey): Promise<CryptoKey | null> {
+    const metadata = await this.db.vault.get('metadata');
+    if (!metadata?.passwordWrapped) return null;
+    try {
+      const raw = await unwrapKeyFromStorage(kek, metadata.passwordWrapped as WrappedKeyBlob);
+      return await importDataKey(raw);
+    } catch {
+      return null;
+    }
+  }
+
   /** Unlock the vault with a master passphrase.
    *  Derives the vault key and sets lock state to unlocked.
    *  Throws if the passphrase is wrong.
@@ -236,6 +421,8 @@ export class ProfilesRepository {
   lock(): void {
     // Zeroize the vault key from memory
     this._zeroizeKey();
+    if (this.dataKeyRaw) new Uint8Array(this.dataKeyRaw).fill(0);
+    this.dataKeyRaw = null;
     this.vaultKey = null;
     this.lockState = 'locked';
     // Increment session version on lock
@@ -689,6 +876,21 @@ export class ProfilesRepository {
   async rotateKey(masterPassword: string): Promise<void> {
     if (!this.vaultKey) {
       throw new Error('Vault not initialized; call unlock() first.');
+    }
+
+    // Wrapped vault: rotate by re-wrapping the SAME data key under the new
+    // passphrase-derived KEK (no bulk re-encryption, no data change).
+    const meta = await this.db.vault.get('metadata');
+    if (meta?.passwordWrapped) {
+      if (!this.dataKeyRaw) throw new Error('Vault key unavailable for rotation');
+      const salt = await this.saltArrayBuffer();
+      const kek = await deriveKey(masterPassword, salt);
+      const passwordWrapped = await wrapKeyForStorage(kek, this.dataKeyRaw);
+      await this.db.vault.put(
+        { ...meta, id: 'metadata', passwordWrapped, keyVersion: (meta.keyVersion ?? 0) + 1 },
+        'metadata',
+      );
+      return;
     }
 
     // 1. Derive a new key from the new passphrase and existing salt

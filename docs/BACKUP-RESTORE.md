@@ -9,7 +9,7 @@ AbedonFill provides backup and restore functionality for your encrypted vault da
 - The backup file is a self-contained JSON document that can be saved locally
 
 ## Implementation Status
-The encrypted backup/restore logic is implemented in `src/core/backup/export.ts` (`exportBackup` / `restoreBackup` / `saveBackupFile`). As of this writing, no UI calls it yet — the options page Backup tab is a placeholder — so the steps below describe the intended user flow once wired. Separately, `ProfilesRepository.exportProfileJson()` exports a **decrypted plaintext** JSON profile; treats that as sensitive material, not as a backup file.
+The encrypted backup/restore logic is implemented in `src/core/backup/export.ts` (`exportBackup` / `restoreBackup` / `saveBackupFile`) and wired to Options → Backup (via the service worker): Export downloads the encrypted JSON; Restore takes the backup passphrase + file. Separately, `ProfilesRepository.exportProfileJson()` exports a **decrypted plaintext** JSON profile; treat that as sensitive material, not as a backup file.
 
 ## Creating a Backup
 1. unlock your vault with your master passphrase

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -6,12 +6,13 @@
     <style>
       :root {
         --abg: #ffffff;
-        --afg: #1e293b;
+        --afg: #1F2937;
         --amuted: #64748b;
-        --aprimary: #1d4ed8;
+        --aprimary: #166534;
         --acard: #f8fafc;
-        --aborder: #e2e8f0;
+        --aborder: #E5E7EB;
         --adestructive: #dc2626;
+        --aprimary-hover: #14532D;
         --asuccess: #059669;
       }
 
@@ -19,10 +20,11 @@
         --abg: #0f172a;
         --afg: #f8fafc;
         --amuted: #94a3b8;
-        --aprimary: #3b82f6;
+        --aprimary: #22C55E;
         --acard: #1e293b;
         --aborder: #334155;
         --adestructive: #f87171;
+        --aprimary-hover: #16A34A;
         --asuccess: #10b981;
       }
 
@@ -32,7 +34,7 @@
 
       body {
         margin: 0;
-        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
         background: var(--abg);
         color: var(--afg);
         -webkit-font-smoothing: antialiased;
@@ -301,6 +303,18 @@
         font-size: 0.8rem;
         letter-spacing: 0.2em;
       }
+          /* Functional tabs / profile rows / selects */
+      .tab-nav-btn.active { background: var(--abg); color: var(--aprimary); font-weight: 600; }
+      .form-row .field select { padding: 0.625rem 0.75rem; width: 100%; border-radius: 6px; color: var(--afg); font-size: 0.875rem; background: var(--abg); border: 1px solid var(--aborder); box-sizing: border-box; }
+      .profile-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.625rem 0.75rem; border: 1px solid var(--aborder); border-radius: 8px; background: var(--acard); margin-bottom: 0.5rem; }
+      .profile-row__meta { min-width: 0; }
+      .profile-row__name { font-size: 0.875rem; font-weight: 600; color: var(--afg); }
+      .profile-row__sub { font-size: 0.75rem; color: var(--amuted); }
+      .profile-row__actions { display: flex; gap: 0.375rem; flex: 0 0 auto; }
+      .share-box { display: block; padding: 0.625rem 0.75rem; margin-bottom: 0.5rem; border: 1px solid var(--aborder); border-radius: 8px; background: var(--acard); word-break: break-all; }
+      .status-text { font-size: 0.8125rem; color: var(--amuted); margin-top: 0.5rem; }
+      .status-text--error { color: var(--adestructive); }
+      .status-text--success { color: var(--asuccess); }
     </style>
   </head>
   <body>

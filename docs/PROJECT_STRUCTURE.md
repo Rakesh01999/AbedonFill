@@ -10,10 +10,12 @@ AbedonFill/
 ├── manifest.json                  # MV3 manifest (source; CRXJS rewrites it into dist/)
 ├── package.json / package-lock.json
 ├── vite.config.ts                 # Vite + @crxjs/vite-plugin + vite-tsconfig-paths
+├── vite.content.config.ts         # second build target: dist/assets/content.js (IIFE)
 ├── tsconfig.json                  # strict TS, noEmit, "@/*" -> "src/*"
 ├── vitest.config.ts / vitest.setup.ts
 ├── playwright.config.ts
 ├── tailwind.config.cjs            # v3-style config; see "Known mismatches"
+├── public/icons/                  # icon16/48/128.png (transparent placeholders) + README; copied to dist/icons/
 ├── LICENSE                        # MIT — do not modify
 ├── AGENTS.md                      # local-only dev instructions (gitignored)
 ├── dist/                          # GENERATED build output (gitignored; see DEVELOPMENT_WORKFLOW.md)
@@ -46,7 +48,8 @@ AbedonFill/
 │   │   ├── repositories/profiles.ts, education.ts, experience.ts, documents.ts
 │   │   ├── backup/export.ts
 │   │   └── errors.ts
-│   └── localization/i18n.ts, cv-import.ts, bd-reference-data.ts
+│   ├── localization/i18n.ts, cv-import.ts, bd-reference-data.ts
+│   └── shared/autofill-client.ts
 ├── tests/
 │   ├── unit/...                   # 16 files, run by Vitest (happy-dom)
 │   └── e2e/...                    # 3 files, run by Playwright (excluded from Vitest)
@@ -69,14 +72,15 @@ AbedonFill/
 ## `src/` responsibilities
 
 ### Extension contexts
-- `background/service-worker.ts` — MV3 service worker. Logs install; handles three runtime messages (`INJECT_AND_INSPECT`, `GET_FILL_PLAN`, `EXECUTE_FILL_APPROVED`) by dynamically importing matcher/adapter/fill-plan/profiles modules; injects the content script via `chrome.scripting.executeScript({ files: ['assets/content.js'], world: 'ISOLATED' })`. **Known gap:** no UI code currently sends these messages, and the built `dist/` contains no `assets/content.js` (see ARCHITECTURE.md §7), so the inspect/fill path is not reachable end-to-end today.
+- `background/service-worker.ts` — MV3 service worker and sole owner of the `ProfilesRepository` (vault) instance. Handles autofill messages (`INJECT_AND_INSPECT`, `GET_FILL_PLAN`, `EXECUTE_FILL_APPROVED`) plus a vault API (`VAULT_STATE/UNLOCK/LOCK`, `LIST/GET/CREATE/UPDATE/DELETE_PROFILE`, `ROTATE_KEY`, `EXPORT/RESTORE_BACKUP`, `RECOVERY_REGENERATE`) following the reference project's background-as-store pattern; injects the content script via `chrome.scripting.executeScript({ files: ['assets/content.js'], world: 'ISOLATED' })`. All imports are static — Vite's dynamic-import preload helper references `window` and breaks in a service worker (verified).
+- `shared/autofill-client.ts` — Extension-page client used by popup/options/sidepanel: vault/profile calls to the service worker, optional host-permission request (`ensureHostPermissionForUrl`, call from a click handler), and the inspect→plan→execute autofill round-trip.
 - `content/content-script.ts` — Page-side listener (guarded by `window.__ABEDON_READY__` against double injection). `INSPECT_PAGE` → `inspectPage()`; `EXECUTE_FILL` / `EXECUTE_FILL_APPROVED` → `writeFillPlan()`. Never touches the vault.
 - `content/writer.ts` — Writes values to DOM fields (lookup by `domId`, then `name`, then label/placeholder, then `id`); skips hidden/disabled/read-only fields, refuses to overwrite a non-empty existing value, sets the `value` attribute and dispatches bubbling `input`/`change` events. Only `Confirmed` plan entries are written; `Needs review` and `Skipped` are counted and skipped. Never submits forms.
 
 ### UI entry points (React 19, `createRoot`)
-- `popup/main.tsx` + `index.html` — Toolbar popup: vault locked/unlocked status, passphrase field with show/hide toggle, "Open Options" button. **Placeholder defect:** on mount it calls `createVault('password1','password1')` then `unlockVault('password1')`, and the Unlock button calls `handleUnlock('test')` instead of the typed value. Do not rely on this flow as a security model.
-- `options/main.tsx` + `index.html` — Full-page options: language radios, profile info, and tab renderers for General/Vault/Backup/Recovery. **Known gaps:** the tab state is never changed (`void setTab`, no tab buttons in the JSX), so only the General tab is reachable; buttons (Export/Import, backup, recovery phrase) are non-functional placeholders; on mount it also auto-creates/unlocks with `'password1'`.
-- `sidepanel/main.tsx` + `index.html` — Static 320px placeholder ("Side Panel", an "Inspect Page" button with no handler, inline styles only). Not yet wired to the background worker.
+- `popup/main.tsx` + `index.html` — Toolbar popup aligned with the reference popup sections: passphrase lock card (real typed value; first entry creates the vault), then Profile (search filter + active-profile select persisted in `chrome.storage.local`), Actions ("Autofill this page"), and nav (Manage Profiles → options, Open Side Panel, Lock vault). 320px fixed body width.
+- `options/main.tsx` + `index.html` — Full-page options with working tabs (General: language via `localization/i18n.ts` + status; Profiles: create/edit/delete form for personal/identity/address fields over the worker API — education/experience records preserved but not editable yet; Vault: lock + passphrase rotation; Backup: encrypted export download / restore import; Recovery: generate and display recovery shares). Shows the same lock gate as the popup when locked.
+- `sidepanel/main.tsx` + `index.html` — Functional side panel: profile select, Inspect page (field list), Fill confirmed fields, status/error lines. Requires the vault to be unlocked (via popup/options) since the key lives in the service worker.
 
 ### Autofill engine (`src/autofill/`)
 - `detection/inspector.ts` — `inspectPage()` walks `input, textarea, select`, skipping hidden/disabled; resolves labels (`label[for]`, wrapping `<label>`, `aria-label`, `aria-labelledby`, preceding text node, `fieldset/legend`); consolidates same-name radio groups; captures checkboxes, file inputs, and select options; emits `FieldDescriptor[]` with a stable base64 id derived from tag/name/id/placeholder. Also exports `handleDynamicDropdowns()` and `handleRepeatedSections()` helpers that are **not called** by the content script.
@@ -112,4 +116,4 @@ AbedonFill/
 
 ## Runtime assets
 
-There are no icon/image/font assets in the repo. The manifest declares no icons (Chrome shows a default). HTML entry points carry all CSS inline in `<style>` blocks; fonts reference `Inter` with system fallbacks but no webfont is loaded.
+Icons: `public/icons/icon16.png`, `icon48.png`, `icon128.png` are fully transparent placeholders at the correct sizes (CRXJS hard-fails the build on missing manifest assets) — overwrite with the official artwork when supplied; see `public/icons/README.md`. No other image/font assets exist. HTML entry points carry all CSS inline in `<style>` blocks using the Forest Green token palette and the system font stack.

@@ -242,7 +242,7 @@ tmp/
 .fseventsd
 .TemporaryItems
 .DocumentRevisions-V100
-Icon?
+/Icon?
 
 # Windows
 Thumbs.db
@@ -279,3 +279,7 @@ $RECYCLE.BIN/
 *.rej
 *.tmp
 *.temp
+
+# Extension icons are tracked assets (the macOS Icon? pattern above would swallow them on Windows)
+!public/icons/*.png
+!public/icons/README.md

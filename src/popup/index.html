@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -6,22 +6,24 @@
     <style>
       :root {
         --abg: #ffffff;
-        --afg: #1e293b;
+        --afg: #1F2937;
         --amuted: #64748b;
-        --aprimary: #1d4ed8;
+        --aprimary: #166534;
         --acard: #f8fafc;
-        --aborder: #e2e8f0;
+        --aborder: #E5E7EB;
         --adestructive: #dc2626;
+        --aprimary-hover: #14532D;
       }
 
       [data-theme="dark"] {
         --abg: #0f172a;
         --afg: #f8fafc;
         --amuted: #94a3b8;
-        --aprimary: #3b82f6;
+        --aprimary: #22C55E;
         --acard: #1e293b;
         --aborder: #334155;
         --adestructive: #f87171;
+        --aprimary-hover: #16A34A;
       }
 
       * {
@@ -30,7 +32,7 @@
 
       body {
         margin: 0;
-        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
         background: var(--abg);
         color: var(--afg);
         -webkit-font-smoothing: antialiased;
@@ -144,7 +146,7 @@
         box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.15);
       }
 
-      /* Eye toggle button – positioned inside the input’s left padding */
+      /* Eye toggle button â€“ positioned inside the inputâ€™s left padding */
       .popup__eye-toggle {
         position: absolute;
         left: 0.75rem;
@@ -284,6 +286,18 @@
       .border-current { border-color: currentColor; }
       .border-t-transparent { border-top-color: transparent; }
       .select-none { -webkit-user-select: none; -moz-user-select: none; user-select: none; }
+          /* Aligned with reference popup sections (320px fixed body width) */
+      body { width: 320px; }
+      .popup__section { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1rem; }
+      .popup__section-title { font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--amuted); margin: 0; }
+      .popup__label { font-size: 0.8125rem; font-weight: 600; color: var(--afg); }
+      .popup__hint { font-size: 0.75rem; line-height: 1.5; color: var(--amuted); margin: 0; }
+      .popup__select, .popup__search-input { width: 100%; min-height: 38px; padding: 0.5625rem 0.75rem; border: 1px solid var(--aborder); border-radius: 8px; font-size: 0.875rem; font-family: inherit; background: var(--abg); color: var(--afg); box-sizing: border-box; }
+      .popup__select:focus, .popup__search-input:focus { outline: none; border-color: var(--aprimary); }
+      .popup__btn--primary:hover { background: var(--aprimary-hover); opacity: 1; }
+      .popup__nav { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1rem; border-top: 1px solid var(--aborder); padding-top: 1rem; }
+      .popup__lock-btn { align-self: flex-end; background: none; border: none; color: var(--amuted); font-size: 0.75rem; cursor: pointer; padding: 0; margin-top: 0.75rem; }
+      .popup__lock-btn:hover { color: var(--aprimary); text-decoration: underline; }
     </style>
   </head>
   <body>

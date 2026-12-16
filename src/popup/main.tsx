@@ -1,150 +1,253 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ProfilesRepository } from '@/core/repositories/profiles';
+import {
+  getVaultState,
+  unlockVault,
+  lockVault,
+  listProfileSummaries,
+  ensureHostPermissionForUrl,
+  getActiveTab,
+  inspectTab,
+  executeAutofill,
+  type ProfileSummary,
+} from '@/shared/autofill-client';
 
-const repository = new ProfilesRepository();
+const ACTIVE_PROFILE_KEY = 'activeProfileId';
 
 export const Popup: React.FC = () => {
-  const [vault, setVault] = React.useState<boolean | null>(null);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [showUnlock, setShowUnlock] = React.useState(false);
-  const [wrongPassphrase, setWrongPassphrase] = React.useState(false);
+  const [initialized, setInitialized] = React.useState<boolean | null>(null);
+  const [unlocked, setUnlocked] = React.useState(false);
+  const [passphrase, setPassphrase] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
 
-  const titles = {
-    vault_locked: 'Vault Locked',
-    vault_unlocked: 'Vault Unlocked',
-    enter_master_password: 'Enter Master Password',
-    unlock: 'Unlock',
-    open_options: 'Open Options',
-  };
+  const [profiles, setProfiles] = React.useState<ProfileSummary[]>([]);
+  const [query, setQuery] = React.useState('');
+  const [activeId, setActiveId] = React.useState('');
+  const [status, setStatus] = React.useState('');
 
-  const handleUnlock = async (password: string) => {
+  const refreshProfiles = React.useCallback(async () => {
+    const list = await listProfileSummaries();
+    setProfiles(list);
+    const stored = await chrome.storage.local.get([ACTIVE_PROFILE_KEY]);
+    const savedId = stored[ACTIVE_PROFILE_KEY] as string | undefined;
+    const initial = list.find((p) => p.id === savedId)?.id || list[0]?.id || '';
+    setActiveId(initial);
+  }, []);
+
+  React.useEffect(() => {
+    getVaultState()
+      .then(async (s) => {
+        setInitialized(s.initialized);
+        setUnlocked(s.unlocked);
+        if (s.unlocked) await refreshProfiles();
+      })
+      .catch(() => setInitialized(true))
+      .finally(() => setBusy(false));
+  }, [refreshProfiles]);
+
+  const handleUnlock = async () => {
+    setError('');
+    setBusy(true);
     try {
-      await repository.unlockVault(password);
-      setVault(true);
-      setShowUnlock(false);
-      setWrongPassphrase(false);
-    } catch {
-      setWrongPassphrase(true);
-      setTimeout(() => setWrongPassphrase(false), 3000);
+      await unlockVault(passphrase);
+      setUnlocked(true);
+      setInitialized(true);
+      setPassphrase('');
+      await refreshProfiles();
+    } catch (e) {
+      setError((e as Error).message || 'Wrong passphrase. Try again.');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const togglePasswordVisibility = () => {
-    setShowPassword(!showPassword);
+  const handleLock = async () => {
+    await lockVault();
+    setUnlocked(false);
+    setProfiles([]);
+    setStatus('');
   };
 
-  React.useEffect(() => {
-    repository
-      .createVault('password1', 'password1')
-      .then(() => repository.unlockVault('password1'))
-      .then(() => {
-        setVault(repository.getLockState() === 'unlocked');
-        setIsLoading(false);
-      })
-      .catch(() => {
-        setIsLoading(false);
-      });
-  }, []);
+  const handleProfileChange = async (id: string) => {
+    setActiveId(id);
+    await chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: id });
+  };
+
+  const handleAutofill = async () => {
+    setError('');
+    setStatus('Inspecting page…');
+    setBusy(true);
+    try {
+      const tab = await getActiveTab();
+      if (!tab.id) throw new Error('No active tab found');
+      await ensureHostPermissionForUrl(tab.url);
+      const fields = await inspectTab(tab.id);
+      if (!fields.length) {
+        setStatus('No form fields detected on this page.');
+        return;
+      }
+      const domain = (() => {
+        try { return tab.url ? new URL(tab.url).hostname : ''; } catch { return ''; }
+      })();
+      setStatus(`Detected ${fields.length} fields — filling…`);
+      const outcome = await executeAutofill(tab.id, domain, fields, activeId || undefined);
+      setStatus(
+        `Filled ${outcome.filled} of ${outcome.total} fields` +
+          (outcome.needsReview ? ` (${outcome.needsReview} need review in the fill plan)` : ''),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+      setStatus('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSidePanel = async () => {
+    const tab = await getActiveTab();
+    if (tab.id && chrome.sidePanel?.open) {
+      await chrome.sidePanel.open({ tabId: tab.id });
+      window.close();
+    }
+  };
+
+  const filtered = profiles.filter((p) => {
+    const q = query.trim().toLowerCase();
+    return !q || p.label.toLowerCase().includes(q) || p.fullName.toLowerCase().includes(q) || p.mobile.includes(q);
+  });
+
+  if (initialized === null) {
+    return (
+      <div className="popup">
+        <div className="popup__container">
+          <p className="popup__status-text">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!unlocked) {
+    return (
+      <div className="popup">
+        <div className="popup__container">
+          <div className="popup__header">
+            <svg className="popup__logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <h1 className="popup__title">AbedonFill</h1>
+          </div>
+          <p className="popup__status-text">
+            {initialized ? 'Vault locked — enter your master passphrase.' : 'Set a master passphrase to create your encrypted vault.'}
+          </p>
+          <div className="popup__input-group">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Master passphrase"
+              value={passphrase}
+              onChange={(e) => setPassphrase(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && passphrase && handleUnlock()}
+              className="popup__input"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="popup__eye-toggle"
+              aria-label={showPassword ? 'Hide passphrase' : 'Show passphrase'}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+          {error && <p className="popup__error">{error}</p>}
+          <button
+            type="button"
+            onClick={handleUnlock}
+            disabled={busy || !passphrase}
+            className="popup__btn popup__btn--primary"
+          >
+            {initialized ? 'Unlock' : 'Create vault & unlock'}
+          </button>
+          <p className="popup__hint" style={{ marginTop: '0.75rem' }}>
+            Your data never leaves this device. There is no password recovery if you lose the passphrase (see Options → Recovery).
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="popup">
       <div className="popup__container">
         <div className="popup__header">
-          <svg className="popup__logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M3 3v2h2l11 16-5 4h14l-5-4 2 3-7.5-5L21 6L3 3z" />
-            <circle cx="3.5" cy="3.5" r="1.5" />
-            <path d="M13 3v2h6l-2 8h-3l-2-8H6v2H4l4 11 4-11h4z" />
-          </svg>
-          <h1 className="popup__title">{vault ? titles.vault_unlocked : titles.vault_locked}</h1>
-        </div>
-
-        <p className="popup__status-text">
-          {vault ? 'Enter your master password' : 'Secure your credentials'}
-        </p>
-
-        <div className="popup__status">
-          {vault ? 'Ready to autofill' : ''}
-          <svg
-            className={`popup__status-icon ${vault ? 'popup__unlocked' : ''}`}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
+          <svg className="popup__logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
             <path d="M7 11V7a5 5 0 0 1 10 0v4" />
           </svg>
+          <h1 className="popup__title">AbedonFill</h1>
         </div>
 
-        {isLoading ? (
-          <div className="popup__input-group">
-            <span className="flex items-center justify-center h-6">
-              <span className="animate-spin inline-block h-4 w-4 border-2 border-current border-t-transparent rounded-full"></span>
-              <span className="ml-2">Loading...</span>
-            </span>
-          </div>
-        ) : !vault ? (
-          <div>
-            <div className="popup__input-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+        <section className="popup__section" aria-labelledby="profile-heading">
+          <h2 id="profile-heading" className="popup__section-title">Profile</h2>
+          {profiles.length === 0 ? (
+            <p className="popup__hint">No profiles saved yet. Create one in Manage Profiles.</p>
+          ) : (
+            <>
               <input
-                type={showPassword ? 'text' : 'password'}
-                placeholder={titles.enter_master_password}
-                onKeyDown={(e) => e.key === 'Enter' && handleUnlock((e.target as HTMLInputElement).value)}
-                onClick={togglePasswordVisibility}
-                className="popup__input flex-1 min-w-0 rounded-md border border-aborder bg-abg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
-                defaultValue=""
+                type="search"
+                className="popup__search-input"
+                placeholder="Quick filter (name or mobile)…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Filter profiles"
               />
-              <button
-                onClick={togglePasswordVisibility}
-                className="popup__eye-toggle rounded-md bg-abg p-1 hover:border-aprimary hover:text-aprimary transition-colors"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              <label className="popup__label" htmlFor="profile-select">Active profile</label>
+              <select
+                id="profile-select"
+                className="popup__select"
+                value={activeId}
+                onChange={(e) => handleProfileChange(e.target.value)}
               >
-                {showPassword ? (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 3.97-3.49 10.06 10.06 0 0 1 6.06 2.34 8.06 8.06 0 0 0-1.78-7.91 19.92 19.92 0 0 1-2.54-2.35" />
-                  </svg>
-                ) : (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M1 12s2-8 5-8 5 8 5 8" />
-                    <path d="M1 8s3 4 5 8l2 3" />
-                  </svg>
-                )}
-              </button>
-            </div>
+                {filtered.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}{p.fullName && p.fullName !== p.label ? ` — ${p.fullName}` : ''}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </section>
 
-            {wrongPassphrase && (
-              <p className="popup__error">Wrong passphrase. Try again.</p>
-            )}
-            <button
-              onClick={() => handleUnlock('test')}
-              className="popup__btn popup__btn--primary mt-2 w-full rounded-md border border-aprimary bg-aprimary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
-            >
-              {titles.unlock}
-            </button>
-          </div>
-        ) : null}
-
-        {vault && !showUnlock && (
+        <section className="popup__section" aria-labelledby="action-heading">
+          <h2 id="action-heading" className="popup__section-title">Actions</h2>
           <button
-            onClick={() => setShowUnlock(true)}
-            className="popup__open-options w-full rounded-md border border-aborder bg-acard px-3 py-2 text-sm font-medium text-afg hover:opacity-90 transition-opacity"
+            type="button"
+            onClick={handleAutofill}
+            disabled={busy || profiles.length === 0}
+            className="popup__btn popup__btn--primary"
           >
-            {titles.open_options}
+            Autofill this page
           </button>
-        )}
+          {status && <p className="popup__status-text" role="status" aria-live="polite">{status}</p>}
+          {error && <p className="popup__error">{error}</p>}
+        </section>
 
-        {showUnlock && (
-          <div className="mt-2" style={{ marginTop: '0.5rem' }}>
-            <button
-              onClick={() => { setShowUnlock(false); window.chrome.runtime.openOptionsPage(); }}
-              className="popup__btn popup__btn--secondary w-full rounded-md border border-aborder bg-acard px-3 py-2 text-sm font-medium text-afg hover:opacity-90 transition-opacity"
-            >
-              Open Options
-            </button>
-          </div>
-        )}
+        <nav className="popup__nav" aria-label="Manage">
+          <button type="button" className="popup__btn popup__btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
+            Manage Profiles
+          </button>
+          <button type="button" className="popup__btn popup__btn--secondary" onClick={openSidePanel}>
+            Open Side Panel
+          </button>
+        </nav>
+
+        <button type="button" className="popup__lock-btn" onClick={handleLock}>
+          Lock vault
+        </button>
       </div>
     </div>
   );
@@ -152,10 +255,9 @@ export const Popup: React.FC = () => {
 
 const container = document.getElementById('root');
 if (container) {
-  const root = createRoot(container);
-  root.render(
+  createRoot(container).render(
     <React.StrictMode>
       <Popup />
-    </React.StrictMode>
+    </React.StrictMode>,
   );
 }

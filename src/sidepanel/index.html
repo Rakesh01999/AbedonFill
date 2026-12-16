@@ -1,8 +1,54 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <title>AbedonFill - Side Panel</title>
+    <style>
+      :root {
+        --abg: #ffffff;
+        --afg: #1F2937;
+        --amuted: #64748B;
+        --aprimary: #166534;
+        --aprimary-hover: #14532D;
+        --acard: #F8FAFC;
+        --aborder: #E5E7EB;
+        --adestructive: #DC2626;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif;
+        background: var(--abg);
+        color: var(--afg);
+      }
+      .sidepanel { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+      .sidepanel__title { font-size: 1.125rem; font-weight: 700; margin: 0; }
+      .sidepanel__subtitle { font-size: 0.8125rem; color: var(--amuted); margin: 0; }
+      .sidepanel__label { font-size: 0.8125rem; font-weight: 600; }
+      .sidepanel__select {
+        width: 100%; min-height: 38px; padding: 0.5625rem 0.75rem;
+        border: 1px solid var(--aborder); border-radius: 8px;
+        font-size: 0.875rem; font-family: inherit; background: var(--abg); color: var(--afg);
+      }
+      .sidepanel__btn {
+        width: 100%; min-height: 40px; padding: 0.625rem 1rem;
+        border-radius: 8px; font-size: 0.875rem; font-weight: 600; font-family: inherit; cursor: pointer;
+        border: 1px solid transparent;
+      }
+      .sidepanel__btn--primary { background: var(--aprimary); color: #fff; }
+      .sidepanel__btn--primary:hover { background: var(--aprimary-hover); }
+      .sidepanel__btn--primary:disabled { background: #CBD5E1; cursor: not-allowed; }
+      .sidepanel__btn--secondary { background: var(--abg); color: var(--afg); border-color: var(--aborder); }
+      .sidepanel__status { font-size: 0.8125rem; line-height: 1.45; color: var(--amuted); margin: 0; }
+      .sidepanel__status--error { color: var(--adestructive); }
+      .sidepanel__fields { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.375rem; }
+      .sidepanel__field {
+        display: flex; justify-content: space-between; gap: 0.5rem;
+        padding: 0.4375rem 0.625rem; border: 1px solid var(--aborder); border-radius: 8px; background: var(--acard);
+        font-size: 0.8125rem;
+      }
+      .sidepanel__field-type { color: var(--amuted); flex: 0 0 auto; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

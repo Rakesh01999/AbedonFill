@@ -63,13 +63,18 @@ HTML are emitted under `dist/src/<page>/index.html` with hashed JS/CSS assets in
 `dist/assets/`. This `dist/` directory is what you load into Chrome — it is a
 generated artifact; do not edit it by hand and do not commit it.
 
-**Known build gap:** the service worker injects `assets/content.js` at runtime
-(`src/background/service-worker.ts::handleInjectAndInspect`), but
-`src/content/content-script.ts` is referenced by neither the manifest
-(`content_scripts`) nor `vite.config.ts` Rollup inputs, so the current build
-produces no `assets/content.js`. Until the content script is registered as a
-CRXJS content-script entry, page inspection/filling cannot work in the built
-extension. Verify with: `Test-Path dist\assets\content.js` → currently `False`.
+The service worker injects `assets/content.js` at runtime
+(`src/background/service-worker.ts::handleInjectAndInspect`). Because CRXJS
+only emits manifest-referenced entries (an extra Rollup input in
+`vite.config.ts` is silently dropped — verified), the content script is built
+by a second Vite config: `npm run build` runs `vite build --config
+vite.content.config.ts`, emitting a single IIFE `dist/assets/content.js`.
+Verify with: `Test-Path dist\assets\content.js` → `True`.
+Injection additionally needs host access for the target origin: either the
+optional host permission the popup/side panel request at Autofill click
+(`optional_host_permissions` http/https in the manifest), or an `activeTab`
+grant from invoking the extension. Without one, injection fails with
+"Cannot access contents of the page".
 
 ## 4. Chrome "Load unpacked" procedure
 
@@ -83,10 +88,12 @@ extension. Verify with: `Test-Path dist\assets\content.js` → currently `False`
    open the options page and use DevTools Elements/Console. For the service
    worker, use the "service worker" inspect link on the extensions page, or
    `chrome://extensions` → Details → *Inspect views: service worker*.
-7. Smoke checks: popup renders the lock card; options page renders the General
-   tab; **Inspect page/fill will fail today** — the side-panel button is unwired
-   and `assets/content.js` is missing (§3). Test inspection/matching at unit level
-   (`npm test`) and via runtime messages once wiring lands.
+7. Smoke checks: popup renders the lock card; create/unlock the vault with a
+   passphrase; create a profile in Options → Profiles; open any http/https form
+   page, click the toolbar popup → "Autofill this page" (approve the host-access
+   prompt if shown). Confirmed fields fill; sensitive fields (e.g. Full Name)
+   stay unfilled as Needs review by design. Note: automating the permission
+   prompt is not possible (Chrome bubble) — verify that one click manually.
 
 Manifest reminders: permissions are `storage`, `activeTab`, `sidePanel`,
 `scripting` with `host_permissions: []` — programmatic injection relies on

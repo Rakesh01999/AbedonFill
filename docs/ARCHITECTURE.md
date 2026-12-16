@@ -11,8 +11,8 @@ notes below) describes reality. `docs/PRD.md` remains the requirements intent.
 ┌──────────── extension pages (React) ────────────┐
 │ popup/main.tsx   options/main.tsx   sidepanel   │
 │        │                 │              │       │
-│        └── directly instantiate ProfilesRepository (own Dexie/IndexedDB access)
-│                     │  (no chrome.runtime.sendMessage callers exist in the UI today)
+│        └── send vault/profile/autofill actions to the service worker
+│                     │  via shared/autofill-client.ts (worker owns the vault)
 └─────────────────────┼───────────────────────────┘
                       ▼
 ┌──────────── background/service-worker.ts ───────┐
@@ -42,7 +42,7 @@ Contexts and trust boundaries:
 - **Content script** runs in an `ISOLATED` world with an injection guard (`window.__ABEDON_READY__`). It has no vault/IndexedDB access; it only receives field descriptors/values over `chrome.tabs.sendMessage` and writes to the page DOM.
 - **Page context** never receives extension code or vault data; the writer dispatches ordinary `input`/`change` events.
 
-Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`, `scripting`; `host_permissions: []`; no `content_scripts` (injection is programmatic); no icons; background `service_worker` points at the TS source for CRXJS to transform at build time.
+Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`, `scripting`; `host_permissions: []` with `optional_host_permissions: [http://*/*, https://*/*]` requested at Autofill click; no `content_scripts` (injection is programmatic via the separately built `assets/content.js`); icons `icons/icon16.png|icon48.png|icon128.png` (transparent placeholders until official artwork is supplied — see `public/icons/README.md`); background `service_worker` points at the TS source for CRXJS to transform at build time.
 
 ## 2. Data flow
 
@@ -58,11 +58,10 @@ Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`
 4. `EXECUTE_FILL_APPROVED {tabId, fillPlan, confirmedIds, profileId?}` → service worker loads the current profile **from its own repository instance**, enriches `Confirmed` entries with profile values by canonical key, and forwards `EXECUTE_FILL_APPROVED` to the tab.
 5. Content script `writeFillPlan()` writes only `Confirmed` entries (see §3 classification), counting `Needs review`/`Skipped` without writing them. No form submission occurs anywhere.
 
-**Known gaps in this flow (verified):**
-- No UI sends `INJECT_AND_INSPECT`, `GET_FILL_PLAN`, or `EXECUTE_FILL_APPROVED`; the side-panel "Inspect Page" button has no handler. The pipeline is currently reachable only by sending runtime messages manually.
-- The existing `dist/` build contains **no `assets/content.js`**, and neither the manifest nor `vite.config.ts` Rollup inputs reference `content-script.ts`. `handleInjectAndInspect` will therefore fail at injection until the content script is added as a CRXJS content-script entry and rebuilt.
-- `handleGetFillPlan` collapses all fields' candidates into a single `MatchResult` keyed by the **first** field's descriptor (`matchResults[0]`) before calling `generateFillPlan` — per-field descriptor association is lost in the plan path. Fix before relying on multi-field plans.
-- The service worker's `ProfilesRepository` instance has its own in-memory key/lock state (see §4); unlocking in the popup/options page does **not** unlock the service worker's instance.
+Current state of this flow (foundation alignment, verified end-to-end in Chrome):
+- Popup and side panel drive the flow via `src/shared/autofill-client.ts` (`inspectTab` → `executeAutofill`); the service worker owns the single vault instance, so unlocking in any page unlocks the worker (key lives only in worker memory — an MV3 worker restart re-locks the vault).
+- `dist/assets/content.js` is produced by a second Vite build (`vite.content.config.ts`, IIFE) because CRXJS drops non-manifest Rollup inputs; injection still requires host access — the optional host permission requested at Autofill click, or an `activeTab` grant.
+- `handleGetFillPlan` now builds entries per field and attaches each entry's own descriptor; profile values are resolved inside the worker by `profileId` (nested profile data is flattened to canonical keys there).
 
 ## 3. Inspection → matching → classification → writing
 
@@ -81,17 +80,17 @@ Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`
 - Plaintext at rest: `skills`, `customFields`, document `name`/`type`, profile label/timestamps/versions.
 - Wrong-passphrase detection: the stored verifier (`encryptString(key, 'AbedonFill-Vault-Verifier-V1')`) is decrypted on unlock; failure → `WrongPassphraseError`, key cleared, state `locked`. Legacy vaults without a verifier fall back to attempting `list()` and structural corruption checks (`CorruptedDataError`). Salt read-back normalizes `ArrayBuffer` / `Uint8Array` / base64 forms.
 - Lock/unlock: `lock()` clears `vaultKey`, sets `locked`, increments `sessionVersion`. `SESSION_LIFETIME_MS` (30 min) exists with `hasSessionExpired()`; no timer enforces auto-lock today.
-- Key state is **per JavaScript context**: popup, options, side panel, and service worker each hold their own `vaultKey`/`lockState`. There is no cross-context unlock sharing (no `chrome.storage.session` usage).
-- Recovery: `crypto.ts` generates recovery shares and zeroization helpers; `ProfilesRepository` exposes `generateAndStoreRecoveryKey`, `regenerateRecoveryKey`, `recoverWithShares`, `rotateKey` (re-encrypts all profiles under a new key). The options-page recovery UI is a placeholder (hard-coded phrase text, dead buttons).
+- Key state lives **only in the service worker** (single `ProfilesRepository` instance) since the foundation alignment: pages unlock/lock through worker messages (`VAULT_UNLOCK`/`VAULT_LOCK`) and never instantiate the repository. An MV3 worker restart loses the in-memory key and re-locks the vault. No key material is persisted to `chrome.storage` (session or otherwise).
+- Recovery: `crypto.ts` generates recovery shares and zeroization helpers; `ProfilesRepository` exposes `generateAndStoreRecoveryKey`, `regenerateRecoveryKey`, `recoverWithShares`, `rotateKey` (re-encrypts all profiles under a new key). The options-page Recovery tab generates new shares through the worker (`RECOVERY_REGENERATE`) and displays them once; shares are not stored.
 - Argon2id: `KdfAlgorithm` includes `'argon2id'` and `deriveKey` branches to `{name: 'Argon2id', …}`, but WebCrypto has no Argon2id — selecting it throws. `hash-wasm` is in `package.json` but never imported. Treat PBKDF2 as the only working KDF.
 
-**Placeholder defects that must not be mistaken for design:** popup and options auto-create a vault with passphrase `'password1'` on mount; popup's Unlock button submits the literal `'test'`; `ProfilesRepository.create()` falls back to `initialize('default-password')`. Until these are replaced by real user-passphrase entry, vault protection in the shipped UI is effectively nil regardless of the crypto above.
+**Remaining placeholder (security-phase item):** `ProfilesRepository.create()` still falls back to `initialize('default-password')` when called without an unlocked key. The UI no longer relies on it (all pages unlock through the service worker first), but several unit tests use the fallback to create profiles — remove it together with a test refactor, not before.
 
 ## 5. Backup / restore
 
 Two distinct mechanisms exist:
 
-1. **Encrypted backup file** (`core/backup/export.ts`, not yet wired to UI): `exportBackup(repository, masterPassword)` — reads the existing vault salt (generating a fresh one only if the vault is uninitialized) and lists profiles — → JSON `BackupManifest` {`schemaVersion: 1`, `kdf: {salt (base64), iterations, algorithm}`, `profiles[]` with `EncryptedProfileData`, summary counts}. `saveBackupFile()` downloads `abedonfill-backup-<YYYY-MM-DD>.json`. `restoreBackup(manifest, passphrase)` rejects `schemaVersion > 1` (`IncompatibleSchemaError`), derives the key from manifest salt, decrypts each profile, and re-creates it via the repository (re-encrypted under the current vault key). Document blobs are metadata-only in this path (see the module's own caveat comment).
+1. **Encrypted backup file** (`core/backup/export.ts`, wired via Options → Backup through the worker; export reads raw still-encrypted records from IndexedDB, never decrypted `list()` output): `exportBackup(repository, masterPassword)` — reads the existing vault salt (generating a fresh one only if the vault is uninitialized) and lists profiles — → JSON `BackupManifest` {`schemaVersion: 1`, `kdf: {salt (base64), iterations, algorithm}`, `profiles[]` with `EncryptedProfileData`, summary counts}. `saveBackupFile()` downloads `abedonfill-backup-<YYYY-MM-DD>.json`. `restoreBackup(manifest, passphrase)` rejects `schemaVersion > 1` (`IncompatibleSchemaError`), derives the key from manifest salt, decrypts each profile, and re-creates it via the repository (re-encrypted under the current vault key). Document blobs are metadata-only in this path (see the module's own caveat comment).
 2. **Plaintext JSON export/import** (`ProfilesRepository.exportProfileJson` / `importProfileJson`): exports a decrypted, flattened profile as JSON (including NID/DOB); import validates required fields and re-encrypts through `create()`. This is convenient and dangerous — handle with care, and prefer mechanism 1 for backups.
 
 Error taxonomy lives in `core/errors.ts` (`WrongPassphraseError`, `CorruptedDataError`, `IncompatibleSchemaError`, `InvalidBackupError`, `BackupError`, `RestoreError`); `backup/export.ts` duplicates the first four — consolidate before extending.
@@ -101,7 +100,7 @@ No network communication exists in `src/` (no `fetch`/XHR/WebSocket/URLs). There
 ## 6. UI/UX architecture
 
 - **Entry points:** popup (`action.default_popup`), options page (`options_page`), side panel (`side_panel.default_path`) — all React 19 `createRoot` apps mounted on `#root`.
-- **Styling:** no CSS framework is actually applied. Popup/options HTML files embed a hand-written `<style>` block defining CSS custom properties (light `:root` and `[data-theme="dark"]` variants: `--abg #ffffff/#0f172a`, `--afg #1e293b/#f8fafc`, `--aprimary #1d4ed8/#3b82f6`, `--acard`, `--aborder`, `--adestructive`, options-only `--asuccess`) plus "fallback Tailwind-like" utility classes and BEM-ish component classes (`popup__header`, `vault-status`, …). Side panel uses inline styles. `tailwind.config.cjs` and the `tailwindcss`/`postcss` devDependencies are vestigial (v4 installed, v3-style config, nothing imports CSS).
+- **Styling:** no CSS framework is actually applied. Popup/options HTML files embed a hand-written `<style>` block defining CSS custom properties (light `:root` and `[data-theme="dark"]` variants: `--abg #ffffff/#0f172a`, `--afg #1F2937/#f8fafc`, `--aprimary #166534/#22C55E` (Forest Green primary `#166534`, hover `#14532D`, border `#E5E7EB`, system font stack — aligned with the reference design system), `--acard`, `--aborder`, `--adestructive`, options-only `--asuccess`) plus "fallback Tailwind-like" utility classes and BEM-ish component classes (`popup__header`, `vault-status`, …). Side panel now has its own `<style>` block with the same tokens. `tailwind.config.cjs` and the `tailwindcss`/`postcss` devDependencies are vestigial (v4 installed, v3-style config, nothing imports CSS).
 - **Typography:** `font-family: 'Inter', system-ui, -apple-system, sans-serif` is referenced but Inter is never loaded — system fonts render in practice.
 - **Components:** each page is a single component in its `main.tsx` with local render-helper functions (options: `renderGeneralTab/VaultTab/BackupTab/RecoveryTab`, but only General is reachable — no tab-switch UI exists). No shared component library (the earlier `src/design-system`, `src/shared`, `src/providers` folders were empty and have been removed).
 - **Localization:** `localization/i18n.ts` catalog (`en`/`bn`, `chrome.storage.local` persistence) exists but is imported by nothing; UI copy is hard-coded English. `sidepanel/index.html` is `lang="bn"` while its content is English. BD reference data (`bd-reference-data.ts`) and the CV-import skeleton (`cv-import.ts`) are likewise unwired.
@@ -117,6 +116,6 @@ Adding an adapter: implement `BaseAdapter`, register its domains in `registry.ts
 
 Implemented and working at module level: IndexedDB vault with PBKDF2/AES-GCM encryption, verifier-based unlock, profile/education/experience/document repositories, key rotation, recovery-share primitives, encrypted backup export/restore logic, page inspection, alias matching, fill-plan classification, DOM writer, Teletalk adapter enhancement.
 
-Missing or placeholder: UI→background wiring for autofill; content-script build entry (`assets/content.js`); real passphrase entry (hard-coded placeholders); cross-context vault unlock; options tabs/backup/recovery UI; side-panel functionality; i18n/BD-data/CV-import integration; Argon2id; design-system/Tailwind pipeline; extension icons; auto-lock timer; `handleDynamicDropdowns`/`handleRepeatedSections` invocation; `confidence.ts` hard-skip integration.
+Missing or placeholder: Needs-review approval UI (sensitive entries are held but cannot be approved/filled from the UI yet); i18n/BD-data/CV-import integration (language preference is wired, strings are not localized); Argon2id; Tailwind/design-system pipeline (hand-written CSS with the aligned Forest Green tokens); final extension icons (transparent placeholders in `public/icons/` until supplied); auto-lock timer; `handleDynamicDropdowns`/`handleRepeatedSections` invocation; `confidence.ts` hard-skip integration; education/experience editing in the options form.
 
 No external network calls, analytics, or remote code exist in the current build.

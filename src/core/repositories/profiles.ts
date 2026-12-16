@@ -387,7 +387,7 @@ export class ProfilesRepository {
     }
 
     // Decrypt the profile data
-    const decryptedData = decryptProfileData(this.vaultKey, profile.data as EncryptedProfileData);
+    const decryptedData = await decryptProfileData(this.vaultKey, profile.data as EncryptedProfileData);
 
     return {
       ...profile,
@@ -651,12 +651,11 @@ export class ProfilesRepository {
       throw new Error('Vault not initialized; call unlock() first.');
     }
 
-    // 1. Derive a new key from the same passphrase and existing salt
+    // 1. Derive a new key from the new passphrase and existing salt
     const metadata = await this.db.vault.get('metadata');
-    const saltBuf = metadata?.salt;
-    if (!saltBuf) throw new Error('Vault salt not available for key rotation');
-
-    const newKey = await deriveKey(masterPassword, saltBuf.buffer);
+    if (!metadata?.salt) throw new Error('Vault salt not available for key rotation');
+    const saltBytes = await this.getVaultSalt();
+    const newKey = await deriveKey(masterPassword, saltBytes.buffer.slice(0) as ArrayBuffer);
 
     // 2. Read all profiles and re-encrypt with the new key
     const allProfiles = await this.list();
@@ -681,10 +680,18 @@ export class ProfilesRepository {
       });
     }
 
-    // 3. Increment key version in metadata
+    // 3. Increment key version in metadata — preserve all existing metadata
+    //    fields and re-issue the verifier under the new key (dropping the
+    //    verifier would break passphrase verification for empty vaults).
     const currentKeyVersion = metadata?.keyVersion ?? 0;
+    const { encryptedBlob, iv } = await encryptString(newKey, 'AbedonFill-Vault-Verifier-V1');
     await this.db.vault.put(
-      { id: 'metadata', keyVersion: currentKeyVersion + 1, salt: saltBuf, sessionVersion: metadata?.sessionVersion ?? 0 },
+      {
+        ...metadata,
+        id: 'metadata',
+        keyVersion: currentKeyVersion + 1,
+        verifier: `${encryptedBlob}|${iv}`,
+      },
       'metadata'
     );
 

@@ -1,0 +1,196 @@
+/**
+ * Shared extension-page client for the AbedonFill service worker.
+ *
+ * All vault/profile operations are mediated by the background service
+ * worker (which owns the single unlocked ProfilesRepository instance),
+ * following the reference project's background-as-store pattern while
+ * keeping the primary project's encrypted IndexedDB vault. Extension
+ * pages never instantiate ProfilesRepository directly.
+ */
+
+export interface VaultState {
+  initialized: boolean;
+  unlocked: boolean;
+  lockState: 'locked' | 'unlocked';
+}
+
+export interface ProfileSummary {
+  id: string;
+  label: string;
+  fullName: string;
+  mobile: string;
+}
+
+export interface BackgroundResponse {
+  status: string;
+  message?: string;
+  error?: string;
+  [key: string]: unknown;
+}
+
+async function send(type: string, payload?: unknown): Promise<any> {
+  const response = await chrome.runtime.sendMessage({ action: type, payload });
+  if (!response || response.status === 'error') {
+    throw new Error(response?.message || response?.error || `${type} failed`);
+  }
+  return response;
+}
+
+export async function getVaultState(): Promise<VaultState> {
+  const r = await send('VAULT_STATE');
+  return { initialized: !!r.initialized, unlocked: !!r.unlocked, lockState: r.lockState };
+}
+
+/** Create the vault on first use, or unlock it. Throws on wrong passphrase. */
+export async function unlockVault(passphrase: string): Promise<void> {
+  await send('VAULT_UNLOCK', { passphrase });
+}
+
+export async function lockVault(): Promise<void> {
+  await send('VAULT_LOCK');
+}
+
+export async function listProfileSummaries(): Promise<ProfileSummary[]> {
+  const r = await send('LIST_PROFILES');
+  return (r.profiles ?? []) as ProfileSummary[];
+}
+
+export async function getProfile(id: string): Promise<any> {
+  const r = await send('GET_PROFILE', { id });
+  return r.profile;
+}
+
+export async function createProfile(label: string, data: any): Promise<string> {
+  const r = await send('CREATE_PROFILE', { label, data });
+  return r.id as string;
+}
+
+export async function updateProfile(id: string, data: any): Promise<void> {
+  await send('UPDATE_PROFILE', { id, data });
+}
+
+export async function deleteProfile(id: string): Promise<void> {
+  await send('DELETE_PROFILE', { id });
+}
+
+export async function rotatePassphrase(newPassphrase: string): Promise<void> {
+  await send('ROTATE_KEY', { newPassphrase });
+}
+
+export async function exportBackupJson(): Promise<string> {
+  const r = await send('EXPORT_BACKUP');
+  return r.manifestJson as string;
+}
+
+export async function restoreBackup(manifest: unknown, passphrase: string): Promise<number> {
+  const r = await send('RESTORE_BACKUP', { manifest, passphrase });
+  return Number(r.restored ?? 0);
+}
+
+export async function regenerateRecoveryShares(): Promise<{
+  share1: string;
+  share2: string;
+  share3: string;
+  generatedAt: string;
+}> {
+  const r = await send('RECOVERY_REGENERATE');
+  return r.material;
+}
+
+/**
+ * Ensure the extension has host access for a URL's origin, requesting the
+ * optional host permission when needed. Must be called from a user-gesture
+ * handler (button click) so Chrome can show the consent prompt.
+ * This preserves the least-privilege default: no host access until the
+ * user asks to autofill a page.
+ */
+export async function ensureHostPermissionForUrl(url: string | undefined): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url || '');
+  } catch {
+    throw new Error('Cannot run on this page (no URL)');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('AbedonFill cannot run on browser or extension pages — open a website tab first');
+  }
+  const origin = `${parsed.protocol}//${parsed.hostname}/*`;
+  const has = await chrome.permissions.contains({ origins: [origin] });
+  if (has) return;
+  const granted = await chrome.permissions.request({ origins: [origin] });
+  if (!granted) throw new Error('Host permission denied — autofill needs access to this site');
+}
+
+export async function getActiveTab(): Promise<chrome.tabs.Tab> {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tabs[0]) throw new Error('No active tab found');
+  return tabs[0];
+}
+
+export interface InspectResult {
+  tabId: number;
+  domain: string;
+  fields: any[];
+}
+
+/** Inject (if needed) and inspect a tab via the service worker. */
+export async function inspectTab(tabId: number): Promise<any[]> {
+  const response = await chrome.runtime.sendMessage({
+    action: 'INJECT_AND_INSPECT',
+    tabId,
+  });
+  if (!response || response.status === 'error') {
+    throw new Error(response?.message || 'Page inspection failed');
+  }
+  return (response.fields ?? []) as any[];
+}
+
+export interface FillOutcome {
+  filled: number;
+  needsReview: number;
+  skipped: number;
+  total: number;
+  action: string;
+}
+
+/**
+ * Full autofill round-trip for a tab:
+ * GET_FILL_PLAN (service worker builds it from the selected profile)
+ * -> EXECUTE_FILL_APPROVED (service worker enriches + forwards to the
+ * content script, which writes Confirmed entries only).
+ */
+export async function executeAutofill(
+  tabId: number,
+  domain: string,
+  fields: any[],
+  profileId?: string,
+): Promise<FillOutcome> {
+  const planResp = await chrome.runtime.sendMessage({
+    action: 'GET_FILL_PLAN',
+    payload: { fieldDescriptors: fields, domain, profileId },
+  });
+  if (!planResp || planResp.status === 'error') {
+    throw new Error(planResp?.message || 'Could not build fill plan');
+  }
+  const fillPlan = planResp.fillPlan ?? [];
+  const confirmedIds = fillPlan
+    .map((e: any, i: number) => (e.status === 'Confirmed' ? String(i) : null))
+    .filter(Boolean)
+    .join(',');
+
+  const execResp = await chrome.runtime.sendMessage({
+    action: 'EXECUTE_FILL_APPROVED',
+    tabId,
+    payload: { fillPlan, confirmedIds, profileId },
+  });
+  if (!execResp || execResp.status === 'error') {
+    throw new Error(execResp?.message || 'Fill execution failed');
+  }
+  return {
+    filled: Number(execResp.filled ?? 0),
+    needsReview: Number(execResp.needsReview ?? 0),
+    skipped: Number(execResp.skipped ?? 0),
+    total: Number(execResp.total ?? fillPlan.length),
+    action: String(planResp.action ?? ''),
+  };
+}

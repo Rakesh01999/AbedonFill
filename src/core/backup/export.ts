@@ -8,6 +8,7 @@ import {
   EncryptedProfileData 
 } from '@/core/crypto/crypto';
 import { ProfilesRepository } from '@/core/repositories/profiles';
+import { getVaultDatabase } from '@/core/database/dexie';
 
 export interface WrappedVaultKey {
   keyVersion: number;
@@ -111,8 +112,10 @@ export async function exportBackup(
     saltBytes = crypto.getRandomValues(new Uint8Array(16));
   }
 
-  // 2. Get all profiles from IndexedDB
-  const allProfiles: ProfileRecord[] = await repository.list();
+  // 2. Get all profiles from IndexedDB — RAW records.
+  // repository.list() decrypts when unlocked; a backup must contain the
+  // still-encrypted records exactly as persisted, never decrypted data.
+  const allProfiles: ProfileRecord[] = await getVaultDatabase().profiles.toArray();
 
   // 3. Export each profile's encrypted data
   const backupProfiles: BackupProfile[] = allProfiles.map((profile) => {
@@ -158,7 +161,7 @@ export async function exportBackup(
     keyVersion: 1,
     kdf: {
       memoryKib: 64,
-      iterations: 2,
+      iterations: 100000, // must match deriveKey()'s PBKDF2 default used for the vault key
       parallelism: 2,
       salt: btoa(Array.from(saltBytes).reduce((acc, byte) => acc + String.fromCharCode(byte), '')),
     },
@@ -218,6 +221,7 @@ export function saveBackupFile(manifest: BackupManifest, filename: string): void
 export async function restoreBackup(
   manifest: BackupManifest,
   masterPassword: string,
+  repository?: ProfilesRepository,
 ): Promise<number> {
   // 1. Derive the vault key from the master password and the salt from the manifest
   // manifest.kdf.salt is base64-encoded; decode to ArrayBuffer for deriveKey
@@ -248,7 +252,10 @@ export async function restoreBackup(
         data: decryptedData,
       };
 
-      const repo = new (await import('@/core/repositories/profiles')).ProfilesRepository();
+      // Re-encrypt under the target repository's current vault key. Callers
+      // should pass their unlocked repository; a fresh instance would not be
+      // unlocked and create() would fail (or fall back to auto-init).
+      const repo = repository ?? new (await import('@/core/repositories/profiles')).ProfilesRepository();
       await repo.create(bp.label, profileRecord.data as any); // will re-encrypt with current vault key
 
       restoredCount++;

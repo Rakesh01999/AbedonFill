@@ -187,7 +187,8 @@ export async function encryptProfileData(
   key: CryptoKey,
   data: ProfileData,
 ): Promise<EncryptedProfileData> {
-  const results = (await Promise.all([
+  const eduCount = data.education.length;
+  const all = await Promise.all([
     ...data.education.map(async (record) => {
       const encrypted = await encryptEducationRecord(key, record);
       return { ...record, ...encrypted } as EducationRecord;
@@ -196,9 +197,9 @@ export async function encryptProfileData(
       const encrypted = await encryptExperienceRecord(key, record);
       return { ...record, ...encrypted } as ExperienceRecord;
     }),
-  ])) as [EducationRecord[], ExperienceRecord[]];
-
-  const [encryptedEducation, encryptedExperience] = results;
+  ]);
+  const encryptedEducation = all.slice(0, eduCount);
+  const encryptedExperience = all.slice(eduCount);
 
   const result: EncryptedProfileData = {
     personal: await encryptFieldSet(key, data.personal),
@@ -228,12 +229,13 @@ export async function decryptProfileData(
   const personal = await decryptFieldSet(key, data.personal);
   const identity = await decryptFieldSet(key, data.identity);
   const address = await decryptFieldSet(key, data.address);
-  const results = (await Promise.all([
+  const eduCount = data.education.length;
+  const all = await Promise.all([
     ...data.education.map((record) => decryptEducationRecord(key, record)),
     ...data.experience.map((record) => decryptExperienceRecord(key, record)),
-  ])) as [EducationRecord[], ExperienceRecord[]];
-
-  const [decryptedEducation, decryptedExperience] = results;
+  ]);
+  const decryptedEducation = all.slice(0, eduCount);
+  const decryptedExperience = all.slice(eduCount);
 
   return {
     personal,
@@ -259,11 +261,17 @@ export async function encryptFieldSet(
   key: CryptoKey,
   obj: PersonalDetails | IdentityDetails | AddressDetails,
 ): Promise<Record<string, string>> {
-  const result: Record<string, string> = {};
+  const result: Record<string, any> = {};
   const entries = Object.entries(obj);
   for (const [keyName, value] of entries) {
     if (value == null || value === '') {
       result[keyName] = '';
+      continue;
+    }
+    // Nested segments (e.g. address.presentAddress) are encrypted recursively;
+    // String(object) would irreversibly corrupt them to "[object Object]".
+    if (typeof value === 'object') {
+      result[keyName] = await encryptFieldSet(key, value as PersonalDetails);
       continue;
     }
     const stringValue = String(value);
@@ -280,13 +288,17 @@ export async function decryptFieldSet(
   key: CryptoKey,
   obj: Record<string, string> | AddressDetails,
 ): Promise<Record<string, string>> {
-  const result: Record<string, string> = {};
+  const result: Record<string, any> = {};
   for (const [keyName, stored] of Object.entries(obj)) {
     if (stored === '') {
       result[keyName] = '';
       continue;
     }
-    const [encryptedBlob, iv] = stored.split('|');
+    if (typeof stored === 'object' && stored !== null) {
+      result[keyName] = await decryptFieldSet(key, stored as Record<string, string>);
+      continue;
+    }
+    const [encryptedBlob, iv] = String(stored).split('|');
     const decrypted = await decryptString(key, encryptedBlob, iv);
     result[keyName] = decrypted;
   }

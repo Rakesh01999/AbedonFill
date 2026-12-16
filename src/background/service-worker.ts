@@ -3,7 +3,7 @@ import type { ProfileData } from '@/core/vault/canonical-schema';
 // Static imports (not dynamic import()): Vite's preload helper for dynamic
 // imports references `window`, which does not exist in a service worker.
 import { matchAllFields } from '@/autofill/matching/matcher';
-import { getAdapterForDomain } from '@/autofill/adapters/registry';
+import { getAdapterForDomain, getAllAdapters } from '@/autofill/adapters/registry';
 import { generateFillPlan, determineFillAction } from '@/autofill/engine/fill-plan';
 import { exportBackup, restoreBackup } from '@/core/backup/export';
 
@@ -27,10 +27,101 @@ import { exportBackup, restoreBackup } from '@/core/backup/export';
 
 const repo = new ProfilesRepository();
 
+/* ================= Vault Security (optional session auto-lock) =================
+ * Non-sensitive settings live in chrome.storage.local:
+ *   vaultSecurityEnabled (boolean, default false = simplified mode)
+ *   autoLockMinutes      (5 | 10 | 15 | 30, default 10)
+ * The inactivity deadline lives in chrome.storage.session (timestamps only —
+ * never keys or passphrases) so it survives worker restarts within a browser
+ * session but is cleared when the browser closes. The encryption key itself
+ * is NEVER persisted anywhere; a worker/browser restart always re-locks.
+ * This worker is the single authority for lock decisions; pages only report
+ * activity and render the broadcast state.
+ */
+const SEC_ENABLED_KEY = 'vaultSecurityEnabled';
+const SEC_MINUTES_KEY = 'autoLockMinutes';
+const SEC_SESSION_KEY = 'vaultAutoLock';
+const SEC_BROADCAST_KEY = 'vaultLockBroadcast';
+const SEC_ALARM = 'vault-auto-lock';
+const ALLOWED_MINUTES = [5, 10, 15, 30];
+
+let opInProgress = 0;
+
+interface SecuritySettings { enabled: boolean; minutes: number }
+interface SessionAutoLock { lastActivityAt: number; deadline: number }
+
+async function getSecuritySettings(): Promise<SecuritySettings> {
+  const s = await chrome.storage.local.get([SEC_ENABLED_KEY, SEC_MINUTES_KEY]);
+  const minutes = ALLOWED_MINUTES.includes(s[SEC_MINUTES_KEY]) ? s[SEC_MINUTES_KEY] : 10;
+  return { enabled: s[SEC_ENABLED_KEY] === true, minutes };
+}
+
+async function getSessionAutoLock(): Promise<SessionAutoLock | null> {
+  const s = await chrome.storage.session.get([SEC_SESSION_KEY]);
+  return (s[SEC_SESSION_KEY] as SessionAutoLock | undefined) ?? null;
+}
+
+async function broadcastLockState(unlocked: boolean, reason: string | null): Promise<void> {
+  await chrome.storage.session.set({ [SEC_BROADCAST_KEY]: { unlocked, reason, at: Date.now() } });
+}
+
+async function scheduleAutoLockAlarm(deadline: number | null): Promise<void> {
+  await chrome.alarms.clear(SEC_ALARM);
+  if (deadline !== null) chrome.alarms.create(SEC_ALARM, { when: deadline });
+}
+
+/** Record meaningful user activity and push the inactivity deadline out. */
+async function touchActivity(): Promise<void> {
+  const { enabled, minutes } = await getSecuritySettings();
+  if (!enabled || !repo.isUnlocked()) return;
+  const now = Date.now();
+  const deadline = now + minutes * 60000;
+  await chrome.storage.session.set({ [SEC_SESSION_KEY]: { lastActivityAt: now, deadline } satisfies SessionAutoLock });
+  await scheduleAutoLockAlarm(deadline);
+}
+
+/**
+ * Lock the vault if the inactivity deadline has passed. Deferred while an
+ * operation (save/backup/restore/autofill) is in flight so a lock can never
+ * land mid-operation; the deferred check runs when the operation finishes.
+ * Returns true if it locked.
+ */
+async function enforceAutoLock(): Promise<boolean> {
+  const { enabled } = await getSecuritySettings();
+  if (!enabled || !repo.isUnlocked() || opInProgress > 0) return false;
+  const state = await getSessionAutoLock();
+  if (state && Date.now() >= state.deadline) {
+    repo.lock();
+    await chrome.storage.session.remove(SEC_SESSION_KEY);
+    await scheduleAutoLockAlarm(null);
+    await broadcastLockState(false, 'auto');
+    return true;
+  }
+  return false;
+}
+
+async function lockNow(reason: string): Promise<void> {
+  repo.lock();
+  await chrome.storage.session.remove(SEC_SESSION_KEY);
+  await scheduleAutoLockAlarm(null);
+  await broadcastLockState(false, reason);
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === SEC_ALARM) await enforceAutoLock();
+});
+
 console.log('AbedonFill Background Service Worker initialized');
 
 chrome.runtime.onInstalled.addListener(() => {
   console.log('AbedonFill Extension installed');
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  // Browser restart: session storage is cleared by Chrome and the in-memory
+  // key is gone with the previous worker, so the vault starts locked.
+  // Just make sure no stale alarm survives.
+  await scheduleAutoLockAlarm(null);
 });
 
 chrome.runtime.onMessage.addListener(
@@ -80,7 +171,9 @@ chrome.runtime.onMessage.addListener(
     const vaultActions = [
       'VAULT_STATE', 'VAULT_UNLOCK', 'VAULT_LOCK', 'LIST_PROFILES',
       'GET_PROFILE', 'CREATE_PROFILE', 'UPDATE_PROFILE', 'DELETE_PROFILE',
+      'ADD_DOCUMENT', 'DELETE_DOCUMENT', 'SUPPORTED_SITES',
       'ROTATE_KEY', 'EXPORT_BACKUP', 'RESTORE_BACKUP', 'RECOVERY_REGENERATE',
+      'VAULT_ACTIVITY', 'VAULT_SECURITY_GET', 'VAULT_SECURITY_SET',
     ];
     if (vaultActions.includes(action)) {
       handleVaultAction(action, message.payload).then(sendResponse);
@@ -92,26 +185,71 @@ chrome.runtime.onMessage.addListener(
 );
 
 async function handleVaultAction(action: string, payload: any): Promise<any> {
+  // Single authority check: an expired inactivity deadline locks before any
+  // vault operation runs (deferred while another operation is in flight).
+  await enforceAutoLock();
+  opInProgress++;
   try {
     switch (action) {
       case 'VAULT_STATE': {
         const initState = await repo.getInitState();
+        const sec = await getSecuritySettings();
+        const session = await getSessionAutoLock();
         return {
           status: 'ok',
           initialized: initState === 'initialized',
           unlocked: repo.isUnlocked(),
           lockState: repo.getLockState(),
+          securityEnabled: sec.enabled,
+          autoLockMinutes: sec.minutes,
+          autoLockDeadline: session?.deadline ?? null,
+          lastActivityAt: session?.lastActivityAt ?? null,
         };
       }
       case 'VAULT_UNLOCK': {
         const passphrase = String(payload?.passphrase ?? '');
         if (!passphrase) throw new Error('Passphrase is required');
         await repo.initialize(passphrase);
+        await broadcastLockState(true, null);
+        await touchActivity();
         return { status: 'ok', lockState: repo.getLockState() };
       }
       case 'VAULT_LOCK':
-        repo.lock();
+        await lockNow('manual');
         return { status: 'ok', lockState: repo.getLockState() };
+      case 'VAULT_ACTIVITY':
+        await touchActivity();
+        return { status: 'ok' };
+      case 'VAULT_SECURITY_GET': {
+        const sec = await getSecuritySettings();
+        const session = await getSessionAutoLock();
+        return {
+          status: 'ok',
+          enabled: sec.enabled,
+          minutes: sec.minutes,
+          unlocked: repo.isUnlocked(),
+          deadline: session?.deadline ?? null,
+          lastActivityAt: session?.lastActivityAt ?? null,
+        };
+      }
+      case 'VAULT_SECURITY_SET': {
+        const cur = await getSecuritySettings();
+        const enabled = payload?.enabled !== undefined ? !!payload.enabled : cur.enabled;
+        const minutes = ALLOWED_MINUTES.includes(payload?.autoLockMinutes) ? payload.autoLockMinutes : cur.minutes;
+        await chrome.storage.local.set({ [SEC_ENABLED_KEY]: enabled, [SEC_MINUTES_KEY]: minutes });
+        let deadline: number | null = null;
+        if (!enabled) {
+          await chrome.storage.session.remove(SEC_SESSION_KEY);
+          await scheduleAutoLockAlarm(null);
+        } else if (repo.isUnlocked()) {
+          const prev = await getSessionAutoLock();
+          const anchor = cur.enabled && prev ? prev.lastActivityAt : Date.now();
+          deadline = anchor + minutes * 60000;
+          await chrome.storage.session.set({ [SEC_SESSION_KEY]: { lastActivityAt: anchor, deadline } satisfies SessionAutoLock });
+          await scheduleAutoLockAlarm(deadline);
+        }
+        return { status: 'ok', enabled, minutes, deadline };
+      }
       case 'LIST_PROFILES': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
         const records = await repo.list();
@@ -144,6 +282,35 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
         await repo.delete(String(payload?.id ?? ''));
         return { status: 'ok' };
+      }
+      case 'ADD_DOCUMENT': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const contentBase64 = String(payload?.contentBase64 ?? '');
+        if (!contentBase64) throw new Error('Document content is required');
+        await repo.addDocument(
+          String(payload?.profileId ?? ''),
+          String(payload?.name ?? 'Document'),
+          (payload?.type ?? 'OTHER') as any,
+          contentBase64,
+        );
+        return { status: 'ok' };
+      }
+      case 'DELETE_DOCUMENT': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        await repo.deleteDocumentByIndex(String(payload?.profileId ?? ''), Number(payload?.index ?? -1));
+        return { status: 'ok' };
+      }
+      case 'SUPPORTED_SITES': {
+        const seen = new Set<any>();
+        const sites = getAllAdapters()
+          .filter((a: any) => (seen.has(a) ? false : (seen.add(a), true)))
+          .map((a: any) => ({
+            domains: a.getDomains(),
+            status: a.getSupportStatus(),
+            version: a.getVersion(),
+            capabilities: a.getCapabilities(),
+          }));
+        return { status: 'ok', sites };
       }
       case 'ROTATE_KEY': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
@@ -185,6 +352,10 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
   } catch (e) {
     const err = e as Error;
     return { status: 'error', error: err.name, message: err.message };
+  } finally {
+    opInProgress--;
+    // A lock deferred during this operation applies now that it finished.
+    await enforceAutoLock();
   }
 }
 
@@ -196,6 +367,11 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
 function flattenProfile(data: ProfileData): Record<string, any> {
   const edu: any = data.education?.[0] ?? {};
   const exp: any = data.experience?.[0] ?? {};
+  const byLevel = (level: string): any => data.education?.find((e: any) => e.level === level) ?? {};
+  const ssc = byLevel('SSC');
+  const hsc = byLevel('HSC');
+  const gra = byLevel('Graduation');
+  const mas = byLevel('Masters');
   return {
     ...(data.personal ?? {}),
     // Canonical fill-plan key for the phone number is 'mobile'.
@@ -218,6 +394,21 @@ function flattenProfile(data: ProfileData): Record<string, any> {
     to: exp.to ?? '',
     responsibilities: exp.responsibilities ?? '',
     reference: exp.reference ?? '',
+    // Structured Teletalk education levels
+    sscExam: ssc.exam ?? '', sscRoll: ssc.roll ?? '', sscGroup: ssc.group ?? '', sscGroupOther: ssc.groupOther ?? '',
+    sscBoard: ssc.board ?? '', sscBoardOther: ssc.boardOther ?? '', sscResultType: ssc.resultType ?? '',
+    sscResult: ssc.result ?? '', sscYear: ssc.year ?? '',
+    hscExam: hsc.exam ?? '', hscRoll: hsc.roll ?? '', hscGroup: hsc.group ?? '', hscGroupOther: hsc.groupOther ?? '',
+    hscBoard: hsc.board ?? '', hscBoardOther: hsc.boardOther ?? '', hscResultType: hsc.resultType ?? '',
+    hscResult: hsc.result ?? '', hscYear: hsc.year ?? '',
+    graExam: gra.exam ?? '', graInstitute: gra.institute ?? gra.organization ?? '', graSubject: gra.subject ?? '',
+    graResultType: gra.resultType ?? '', graResult: gra.result ?? '', graYear: gra.year ?? '', graDuration: gra.duration ?? '',
+    masExam: mas.exam ?? '', masInstitute: mas.institute ?? mas.organization ?? '', masSubject: mas.subject ?? '',
+    masResultType: mas.resultType ?? '', masResult: mas.result ?? '', masYear: mas.year ?? '', masDuration: mas.duration ?? '',
+    bachelor: gra.exam || gra.institute ? 'Yes' : '',
+    master: mas.exam || mas.institute ? 'Yes' : '',
+    experienceComputer: data.customFields?.experienceComputer ?? '',
+    experienceSatlipi: data.customFields?.experienceSatlipi ?? '',
   };
 }
 
@@ -239,6 +430,7 @@ async function handleGetFillPlan(
   payload: { fieldDescriptors: any[]; profile?: any; profileId?: string; domain?: string },
 ): Promise<any> {
   try {
+    await enforceAutoLock();
 
     // Resolve profile values inside the worker so decrypted profile data
     // does not round-trip through extension pages.
@@ -266,6 +458,7 @@ async function handleGetFillPlan(
     }
 
     const action = determineFillAction(entries as any);
+    await touchActivity();
     return { status: 'fill-plan-generated', fillPlan: entries, action };
   } catch (e) {
     console.error('Failed to generate fill plan:', e);
@@ -278,6 +471,7 @@ async function handleExecuteFillApproved(
   payload: { fillPlan: any; confirmedIds: string; profileId?: string },
 ): Promise<any> {
   try {
+    await enforceAutoLock();
     let profileData: Record<string, any> = {};
     if (repo.isUnlocked()) {
       const record = payload.profileId
@@ -295,6 +489,7 @@ async function handleExecuteFillApproved(
         confirmedIds: payload.confirmedIds,
       },
     });
+    await touchActivity();
     return response ?? { status: 'fill-initiated' };
   } catch (e) {
     console.error('Failed to execute fill:', e);
@@ -326,8 +521,10 @@ function enhanceFillPlanWithProfile(
         return entry;
       }
       const profileValue = profileData?.[entry.canonical as keyof any];
-      const stringValue =
-        typeof profileValue === 'string' ? profileValue : String(profileValue || '');
+      // Only plain-string profile values may replace the planned value.
+      // Object values (e.g. presentAddress segments) would otherwise become
+      // "[object Object]" — the fill plan already joined them correctly.
+      const stringValue = typeof profileValue === 'string' ? profileValue : '';
       const finalValue = stringValue || entry.value || '';
       return { ...entry, value: finalValue };
     });

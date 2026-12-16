@@ -446,6 +446,43 @@ export class ProfilesRepository {
     await this.db.profiles.delete(id);
   }
 
+  /**
+   * Add a document to a profile, encrypting its base64 content with the
+   * vault key. The content never leaves the extension; only the AES-GCM
+   * ciphertext (blob + IV + random salt) is persisted.
+   */
+  async addDocument(
+    profileId: string,
+    name: string,
+    type: DocumentRecord['type'],
+    contentBase64: string,
+  ): Promise<void> {
+    if (!this.vaultKey) {
+      throw new Error('Vault not initialized; call initialize() first.');
+    }
+    const profile = await this.read(profileId);
+    const { encryptedBlob, iv } = await encryptString(this.vaultKey, contentBase64);
+    const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+    profile.data.documents = [
+      ...profile.data.documents,
+      { name, type, encryptedBlob, iv, salt },
+    ];
+    await this.update(profileId, profile.data);
+  }
+
+  /** Remove a document (by index) from a profile. */
+  async deleteDocumentByIndex(profileId: string, index: number): Promise<void> {
+    if (!this.vaultKey) {
+      throw new Error('Vault not initialized; call initialize() first.');
+    }
+    const profile = await this.read(profileId);
+    if (index < 0 || index >= profile.data.documents.length) {
+      throw new Error('Document not found');
+    }
+    profile.data.documents.splice(index, 1);
+    await this.update(profileId, profile.data);
+  }
+
   /** List all profile records (decrypted if vault is unlocked). */
   async list(): Promise<ProfileRecord[]> {
     const records = await this.db.profiles.toArray();

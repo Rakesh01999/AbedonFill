@@ -147,8 +147,8 @@ export async function createProfile(label: string, data: any): Promise<string> {
   return r.id as string;
 }
 
-export async function updateProfile(id: string, data: any): Promise<void> {
-  await send('UPDATE_PROFILE', { id, data });
+export async function updateProfile(id: string, data: any, label?: string): Promise<void> {
+  await send('UPDATE_PROFILE', { id, data, label });
 }
 
 export async function deleteProfile(id: string): Promise<void> {

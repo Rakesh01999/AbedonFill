@@ -339,7 +339,9 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
       }
       case 'UPDATE_PROFILE': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
-        await repo.update(String(payload?.id ?? ''), payload?.data ?? {});
+        await repo.update(String(payload?.id ?? ''), payload?.data ?? {}, {
+          label: typeof payload?.label === 'string' ? payload.label : undefined,
+        });
         return { status: 'ok' };
       }
       case 'DELETE_PROFILE': {

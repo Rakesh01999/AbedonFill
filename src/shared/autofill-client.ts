@@ -12,6 +12,7 @@ export interface VaultState {
   initialized: boolean;
   unlocked: boolean;
   lockState: 'locked' | 'unlocked';
+  mode?: 'convenience' | 'protected';
   securityEnabled?: boolean;
   autoLockMinutes?: number;
   autoLockDeadline?: number | null;
@@ -184,9 +185,19 @@ export async function rotatePassphrase(newPassphrase: string): Promise<void> {
   await send('ROTATE_KEY', { newPassphrase });
 }
 
-export async function exportBackupJson(): Promise<string> {
-  const r = await send('EXPORT_BACKUP');
+export async function exportBackupJson(passphrase?: string): Promise<string> {
+  const r = await send('EXPORT_BACKUP', { passphrase: passphrase || '' });
   return r.manifestJson as string;
+}
+
+/** Enable Protected Mode (Master Password required to unlock). */
+export async function enableProtection(passphrase: string): Promise<void> {
+  await send('VAULT_ENABLE_PROTECTION', { passphrase });
+}
+
+/** Switch to Convenience Mode (no Master Password required). */
+export async function disableProtection(): Promise<void> {
+  await send('VAULT_DISABLE_PROTECTION');
 }
 
 export async function restoreBackup(manifest: unknown, passphrase: string): Promise<number> {

@@ -81,6 +81,34 @@ function autoLockActive(settings: SecuritySettings): boolean {
   return settings.enabled && settings.autoLockEnabled;
 }
 
+/**
+ * Convenience Mode (default): the vault data key is wrapped by a
+ * non-extractable device key stored in IndexedDB, so the worker can open the
+ * vault without any Master Password prompt after a worker or browser restart.
+ * Protected Mode keeps the passphrase-based flow untouched.
+ */
+let vaultReadyPromise: Promise<void> | null = null;
+
+function resetVaultReady(): void {
+  vaultReadyPromise = null;
+}
+
+function ensureVaultReady(): Promise<void> {
+  if (!vaultReadyPromise) {
+    vaultReadyPromise = (async () => {
+      const settings = await getSecuritySettings();
+      if (settings.enabled || repo.isUnlocked()) return;
+      try {
+        await repo.initializeConvenience();
+      } catch {
+        // Legacy password-only vault: it needs ONE master passphrase entry
+        // before Convenience Mode can wrap its key. The UI shows the gate.
+      }
+    })();
+  }
+  return vaultReadyPromise;
+}
+
 async function getSessionAutoLock(): Promise<SessionAutoLock | null> {
   const s = await chrome.storage.session.get([SEC_SESSION_KEY]);
   return (s[SEC_SESSION_KEY] as SessionAutoLock | undefined) ?? null;
@@ -162,10 +190,12 @@ chrome.runtime.onStartup.addListener(async () => {
 
 // Worker startup sweep: a chrome.alarms entry or session deadline may survive a
 // worker restart. If Auto-Lock is not fully enabled they are invalidated here
-// so nothing can lock the vault from a stale deadline.
+// so nothing can lock the vault from a stale deadline. Convenience Mode also
+// opens the vault here so no page ever sees a spurious locked state.
 void (async () => {
   const settings = await getSecuritySettings();
   if (!autoLockActive(settings)) await purgeAutoLockState();
+  await ensureVaultReady();
 })();
 
 chrome.runtime.onMessage.addListener(
@@ -218,6 +248,7 @@ chrome.runtime.onMessage.addListener(
       'ADD_DOCUMENT', 'DELETE_DOCUMENT', 'SUPPORTED_SITES',
       'ROTATE_KEY', 'EXPORT_BACKUP', 'RESTORE_BACKUP', 'RECOVERY_REGENERATE',
       'VAULT_ACTIVITY', 'VAULT_SECURITY_GET', 'VAULT_SECURITY_SET',
+      'VAULT_ENABLE_PROTECTION', 'VAULT_DISABLE_PROTECTION',
     ];
     if (vaultActions.includes(action)) {
       handleVaultAction(action, message.payload).then(sendResponse);
@@ -243,6 +274,7 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
   try {
     switch (action) {
       case 'VAULT_STATE': {
+        await ensureVaultReady();
         const initState = await repo.getInitState();
         const sec = await getSecuritySettings();
         const session = await getSessionAutoLock();
@@ -251,6 +283,7 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
           initialized: initState === 'initialized',
           unlocked: repo.isUnlocked(),
           lockState: repo.getLockState(),
+          mode: sec.enabled ? 'protected' : 'convenience',
           securityEnabled: sec.enabled,
           autoLockEnabled: sec.autoLockEnabled,
           autoLockMinutes: sec.minutes,
@@ -260,15 +293,35 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
       }
       case 'VAULT_UNLOCK': {
         const passphrase = String(payload?.passphrase ?? '');
-        if (!passphrase) throw new Error('Passphrase is required');
-        await repo.initialize(passphrase);
+        const settings = await getSecuritySettings();
+        if (!settings.enabled) {
+          // Convenience Mode: no passphrase needed once the device wrap exists.
+          await ensureVaultReady();
+          if (!repo.isUnlocked()) {
+            if (!passphrase) throw new Error('Passphrase is required once to migrate this vault');
+            // Legacy password-only vault: unlock with the passphrase, then
+            // wrap the data key for Convenience Mode so this is the LAST prompt.
+            await repo.initialize(passphrase);
+            await repo.enableConvenienceMode();
+          }
+        } else {
+          if (!passphrase) throw new Error('Passphrase is required');
+          await repo.initialize(passphrase);
+        }
+        resetVaultReady();
         await broadcastLockState(true, null);
         await touchActivity();
         return { status: 'ok', lockState: repo.getLockState() };
       }
-      case 'VAULT_LOCK':
+      case 'VAULT_LOCK': {
+        const settings = await getSecuritySettings();
+        if (!settings.enabled) {
+          // Convenience Mode: the vault is meant to stay available; never lock.
+          return { status: 'ok', lockState: repo.getLockState(), skipped: true };
+        }
         await lockNow('manual');
         return { status: 'ok', lockState: repo.getLockState() };
+      }
       case 'VAULT_ACTIVITY':
         await touchActivity();
         return { status: 'ok' };
@@ -287,7 +340,15 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
       }
       case 'VAULT_SECURITY_SET': {
         const cur = await getSecuritySettings();
+        if (payload?.enabled === true && !cur.enabled) {
+          // Enabling protection needs the master passphrase (VAULT_ENABLE_PROTECTION).
+          throw new Error('Enable Protected Mode with your master passphrase');
+        }
         const enabled = payload?.enabled !== undefined ? !!payload.enabled : cur.enabled;
+        if (enabled === false && cur.enabled) {
+          // Turning protection off must also drop the password wrap.
+          if (repo.isUnlocked()) await repo.enableConvenienceMode();
+        }
         const autoLockEnabled =
           payload?.autoLockEnabled !== undefined ? !!payload.autoLockEnabled : cur.autoLockEnabled;
         const minutes = ALLOWED_MINUTES.includes(payload?.autoLockMinutes) ? payload.autoLockMinutes : cur.minutes;
@@ -387,7 +448,7 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
       }
       case 'EXPORT_BACKUP': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
-        const manifest = await exportBackup(repo, '');
+        const manifest = await exportBackup(repo, String(payload?.passphrase ?? ''));
         return { status: 'ok', manifestJson: JSON.stringify(manifest, null, 2) };
       }
       case 'RESTORE_BACKUP': {
@@ -411,6 +472,27 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
         };
         repo.clearRecoveryMaterial();
         return { status: 'ok', material: copy };
+      }
+      case 'VAULT_ENABLE_PROTECTION': {
+        if (!repo.isUnlocked()) throw new Error('Unlock the vault before enabling Protected Mode');
+        const passphrase = String(payload?.passphrase ?? '');
+        if (passphrase.length < 8) throw new Error('Master passphrase must be at least 8 characters');
+        await repo.enablePasswordProtection(passphrase);
+        await chrome.storage.local.set({ [SEC_ENABLED_KEY]: true });
+        resetVaultReady();
+        if ((await getSecuritySettings()).autoLockEnabled && repo.isUnlocked()) await touchActivity();
+        await broadcastLockState(true, null);
+        return { status: 'ok', mode: 'protected' };
+      }
+      case 'VAULT_DISABLE_PROTECTION': {
+        if (!repo.isUnlocked()) throw new Error('Unlock the vault before changing security mode');
+        await repo.enableConvenienceMode();
+        await chrome.storage.local.set({ [SEC_ENABLED_KEY]: false });
+        await chrome.storage.session.remove(SEC_SESSION_KEY);
+        await scheduleAutoLockAlarm(null);
+        resetVaultReady();
+        await broadcastLockState(true, null);
+        return { status: 'ok', mode: 'convenience' };
       }
       default:
         return { status: 'error', message: `Unknown action ${action}` };

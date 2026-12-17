@@ -1,56 +1,94 @@
 # Backup and Restore
 
 ## Overview
-AbedonFill provides backup and restore functionality for your encrypted vault data. Backups are portable JSON files that can be re-imported to restore your vault on the same or another device (with the master passphrase).
+AbedonFill provides encrypted backup and restore for the vault. A backup is a
+portable JSON file that can be restored on the same or another device with the
+master passphrase. It contains profiles **and** the job-application tracker.
+
+Plaintext JSON import/export (Profiles → Profile JSON, Applications → Import /
+Export) is a separate transfer feature, not a backup: those files are not
+encrypted and must be handled as sensitive material.
 
 ## How Backup Works
-- Backups use the existing vault salt for key derivation, ensuring restore with the correct passphrase succeeds
-- Export creates a BackupManifest containing: schema version, key version, KDF parameters, wrapped vault key, and all encrypted profile data
-- The backup file is a self-contained JSON document that can be saved locally
+- Backups use the existing vault salt for key derivation, so restore with the
+  correct passphrase succeeds.
+- Export creates a `BackupManifest` containing the schema version, KDF
+  parameters, the wrapped data key (present for backups made with a backup
+  passphrase), every still-encrypted profile record, and every still-encrypted
+  tracker row.
+- Tracker rows are copied exactly as stored (`{ id, payload, iv }`): the
+  application JSON is never decrypted into the backup file.
+- The backup is a self-contained JSON document saved locally.
 
-## Implementation Status
-The encrypted backup/restore logic is implemented in `src/core/backup/export.ts` (`exportBackup` / `restoreBackup` / `saveBackupFile`) and wired to Options → Backup (via the service worker): Export downloads the encrypted JSON; Restore takes the backup passphrase + file. Separately, `ProfilesRepository.exportProfileJson()` exports a **decrypted plaintext** JSON profile; treat that as sensitive material, not as a backup file.
+## Format Versions
+| Version | Contents | Compatibility |
+|:--|:--|:--|
+| `schemaVersion: 1` | Profiles only | Restores unchanged; the tracker is left untouched |
+| `schemaVersion: 2` | Profiles + optional `applications[]` | Current format. A v1-only build rejects it with `IncompatibleSchemaError` |
+
+New fields are additive. `applications` is optional, so an older backup file
+without tracker data restores without errors. `summary.totalApplications` is
+display metadata only.
+
+## Implementation
+`src/core/backup/export.ts` implements `exportBackup` / `restoreBackup` /
+`saveBackupFile`; the Options → Backup & restore screen calls them through the
+service worker. Documents are metadata-only in this path (their encrypted
+contents stay in the vault record, as before).
 
 ## Creating a Backup
-1. unlock your vault with your master passphrase
-2. Navigate to the backup section in the extension
-3. Click "Export Backup" to generate a portable backup file
-4. Save the backup file to a secure location
+1. Unlock the vault.
+2. Open Options → Backup & restore.
+3. Enter a backup passphrase. The UI requires it for new exports: it protects
+   the file and makes it restorable on another device even when the vault's
+   data key is not the direct PBKDF2 output (Convenience Mode).
+4. Click “Download encrypted backup” and store the file safely.
 
 ## Restoring from Backup
-1. Have your backup file ready
-2. Provide the master passphrase used to create the original backup
-3. The vault key is re-derived from the passphrase and the backup's KDF salt
-4. All profile data is decrypted and restored to the vault
+1. Enter the passphrase used when the backup was created.
+2. Choose the backup file, review the confirmation, and restore.
+3. The backup is validated and fully decrypted first; profiles and tracker
+   rows are then re-encrypted under the current vault key and written in one
+   transaction.
+4. Existing records are kept. Restored profiles get their original id when
+   it is free, otherwise a fresh id; tracker profile references are remapped
+   to the restored profile. Existing tracker rows are never overwritten.
 
 ## Error Conditions
 
 ### Wrong Passphrase
-- If the master passphrase doesn't match, restoration fails with `WrongPassphraseError`
-- All encrypted data remains inaccessible
-- This is expected behavior - the backup is designed to only work with the correct passphrase
+- Restoration fails with `WrongPassphraseError` (or `CorruptedDataError` when
+  a record cannot be authenticated) and nothing is written.
 
 ### Incompatible Schema Version
-- If the backup was created with a different schema version (>1), restoration fails with `IncompatibleSchemaError`
-- The current implementation supports schema version 1 only
-- Future schema versions may be supported in updates
+- A backup newer than schema version 2 fails with `IncompatibleSchemaError`
+  and a message naming the version.
 
 ### Corrupted or Tampered Data
-- If the backup data is corrupted or has been tampered with, restoration fails with `CorruptedDataError`
-- Verify backup file integrity before restoring
+- AES-GCM authentication failure aborts the restore with `CorruptedDataError`.
+- Verify the file before restoring.
 
 ### Missing or Incomplete Data
-- If the backup manifest is malformed or missing required fields, restoration fails with `InvalidBackupError`
+- A malformed manifest, profile record or tracker row fails with
+  `InvalidBackupError`.
 
 ## Best Practices
-- Store backup files in a secure location (encrypted storage, password manager, or physical copy)
-- Create backups after significant vault changes (new profiles, important updates)
-- Test restore process periodically to ensure backups are valid
-- Do not share backup files with untrusted parties - they contain encrypted vault data
-- If you lose your master passphrase, recovery may not be possible per the recovery key flow
+- Store backup files in a secure location (password manager or encrypted drive).
+- Create a backup after significant vault changes.
+- Test a restore occasionally.
+- Never share backup files or their passphrase.
+- If the master passphrase is lost, recovery may not be possible (see the
+  recovery-share flow).
 
 ## Technical Details
-- Backups are generated using `exportBackup(repository, masterPassword)`
-- Restores are performed using `restoreBackup(manifest, masterPassword)`
-- The KDF parameters (memory, iterations, parallelism, salt) are stored in the backup manifest
-- Profile data is encrypted at rest using AES-GCM with the vault-derived key
+- `exportBackup(repository, masterPassword)` reads raw encrypted records from
+  IndexedDB; it never calls the decrypting `list()` for the payload.
+- `restoreBackup(manifest, masterPassword, repository)` validates the manifest,
+  resolves the data key (wrapped-data-key path, direct PBKDF2, or same-vault
+  fallback), decrypts everything, and calls
+  `ProfilesRepository.restoreBackupData()` for one atomic write across the
+  `profiles` and `applications` stores.
+- KDF parameters (iterations, salt, …) are stored in the manifest. PBKDF2 is
+  the only working KDF in this build.
+- Profile and tracker payloads are encrypted with AES-GCM under the
+  vault-derived key.

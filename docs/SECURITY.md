@@ -24,8 +24,15 @@ AbedonFill follows security-by-design principles with emphasis on:
 ### 2. Backup/Restore Security
 - Backup manifests use the existing vault salt for key derivation
 - Restore with incorrect passphrase results in WrongPassphraseError
-- Backup schema version validation prevents incompatible restores
+- Backup schema version validation prevents incompatible restores (v1 and v2 accepted; newer rejected)
 - Corrupted data detection throws CorruptedDataError
+- Backup schema v2 adds tracker rows as AES-GCM ciphertext only; restore validates and decrypts the whole file before one atomic write, so a failure changes nothing
+
+### 2b. Tracker and JSON Transfer
+- Job-application records (company, contacts, notes, linked profile id) are encrypted with the vault key; only the opaque record id is plaintext at rest
+- Plaintext JSON export/import is explicitly user-initiated, warned about in the UI, and never automatic
+- Imports are size/depth limited, field-whitelisted, schema-versioned, preview-before-write, duplicate-aware and never overwrite existing records
+- Imported values are rendered as text by React; job URLs are only turned into links when they are http(s)
 
 ### 3. Recovery Key Flow
 - Recovery key material generates 3 CSPRNG shares

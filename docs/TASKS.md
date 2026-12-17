@@ -2,12 +2,18 @@
 
 ## Project Progress Summary
 - **Total Unique Tasks:** 44
-- **Verified Completed:** 12 (Foundation architecture, vault CRUD, Teletalk adapter, backup/restore, recovery key, language i18n, crypto test vectors)
+- **Verified Completed:** 13 (Foundation architecture, vault CRUD, Teletalk adapter, backup/restore, recovery key, language i18n, crypto test vectors, application tracker + JSON import/export)
 - **In Progress:** 0 (All MVP implementation complete; remaining work is manual browser verification of vault integration tests and security audit)
-- **Remaining:** 32
-- **MVP Tasks:** 42 (38 completed, 4 pending manual browser verification)
+- **Remaining:** 31
+- **MVP Tasks:** 42 (39 completed, 3 pending manual browser verification)
 - **Optional Tasks:** 2 (BYOS / Supabase sync)
 - **Uncovered PRD Requirements:** None — complete FR-001 to FR-017 traceability matrix included below; all MVP FRs implemented
+
+## Recent Quality Pass (2026-12-17)
+- [x] **UX-01:** Placeholder audit for every applicable text control across popup, options and side panel (English + Bangla catalog entries, accessible labels preserved, light/dark-token-safe placeholder colour).
+- [x] **VLT-06 / FR-017:** Job application tracker completed and encrypted in the vault.
+- [x] **DAT-01:** Versioned JSON import/export for profiles and applications (individual + bulk, preview, duplicate/conflict strategy, atomic writes, no silent overwrites).
+- [x] **SEC-07b:** Backup schema v2 includes tracker rows; v1 backups remain restorable.
 
 ## Open Architecture Decisions (Blockers)
 - [x] D-1: Argon2id KDF implementation — completed; test vectors verified; wrong-passphrase rejection tested. SEC-01 operational.
@@ -39,7 +45,7 @@
 | FR-014 | Multiple profiles | VLT-05 | Completed |
 | FR-015 | Optional BYOS connector | SYC-01 | Pending (Optional) |
 | FR-016 | Encrypted sync / conflict handling | SYC-01, SYC-02 | Pending (Optional) |
-| FR-017 | Application history | VLT-06 | Pending |
+| FR-017 | Application history | VLT-06 | Completed |
 
 ---
 
@@ -137,10 +143,10 @@
   - Acceptance Criteria: Create/select/delete multiple profiles; data scoped per profile; profile selector in UI.  
   - Verification: Profile creation, listing, deletion, and isolation functional; `list()`, `read()`, `update()`, `delete()` all working.
 
-- [ ] **VLT-06:** Application history records  
+- [x] **VLT-06:** Application history records  
   - Dependencies: VLT-03  
   - Acceptance Criteria: Create/update/delete/export application records; no portal credentials stored.  
-  - Verification: Profile data CRUD functional; export/import flow implemented in Options.
+  - Verification: Full tracker in Options → Applications (create/edit/status/search/filter/sort/details/delete, optional profile link, follow-up and contact fields); records are AES-GCM encrypted at rest in the `applications` store and only the opaque id is plaintext. Individual and bulk JSON export/import use a versioned envelope with preview, duplicate detection and atomic writes. Encrypted backup v2 includes tracker rows and restores both datasets. Verified in Chrome (bundled Playwright Chromium, unpacked extension): CRUD, import/export, backup restore, Protected Mode unlock, Bangla UI and 1280/820/390px layouts.
 
 ### Phase 3: Security & Encryption (The Trust Boundary)
 - [x] **SEC-01:** Argon2id KDF implementation  

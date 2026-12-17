@@ -198,6 +198,25 @@ void (async () => {
   await ensureVaultReady();
 })();
 
+/**
+ * Always answer the message channel, even when the async handler rejects.
+ * Without this, an exception thrown outside a handler's own try/catch closes
+ * the port and the page only sees a generic "<ACTION> failed".
+ */
+function respondWith(promise: Promise<any>, sendResponse: (response: any) => void): void {
+  promise
+    .then((response) => sendResponse(response ?? { status: 'error', message: 'Background worker returned no response' }))
+    .catch((e: unknown) => {
+      const err = e as Error;
+      console.error('Background action failed:', err);
+      sendResponse({
+        status: 'error',
+        error: err?.name || 'Error',
+        message: err?.message || 'Unexpected background error',
+      });
+    });
+}
+
 chrome.runtime.onMessage.addListener(
   (
     message: { action: string; payload?: unknown; tabId?: number },
@@ -212,7 +231,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ status: 'error', message: 'Missing tabId' });
         return true;
       }
-      handleInjectAndInspect(tabId).then(sendResponse);
+      respondWith(handleInjectAndInspect(tabId), sendResponse);
       return true;
     }
 
@@ -224,7 +243,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ status: 'error', message: 'Missing payload' });
         return true;
       }
-      handleGetFillPlan(payload).then(sendResponse);
+      respondWith(handleGetFillPlan(payload), sendResponse);
       return true;
     }
 
@@ -237,7 +256,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ status: 'error', message: 'Missing tabId or payload' });
         return true;
       }
-      handleExecuteFillApproved(tabId, payload).then(sendResponse);
+      respondWith(handleExecuteFillApproved(tabId, payload), sendResponse);
       return true;
     }
 
@@ -249,9 +268,14 @@ chrome.runtime.onMessage.addListener(
       'ROTATE_KEY', 'EXPORT_BACKUP', 'RESTORE_BACKUP', 'RECOVERY_REGENERATE',
       'VAULT_ACTIVITY', 'VAULT_SECURITY_GET', 'VAULT_SECURITY_SET',
       'VAULT_ENABLE_PROTECTION', 'VAULT_DISABLE_PROTECTION',
+      'EXPORT_PROFILE_JSON', 'EXPORT_PROFILES_JSON', 'PREVIEW_PROFILE_IMPORT',
+      'IMPORT_PROFILE_JSON', 'IMPORT_PROFILES_JSON',
+      'LIST_APPLICATIONS', 'CREATE_APPLICATION', 'UPDATE_APPLICATION', 'DELETE_APPLICATION',
+      'EXPORT_APPLICATION_JSON', 'EXPORT_APPLICATIONS_JSON',
+      'PREVIEW_APPLICATION_IMPORT', 'IMPORT_APPLICATIONS_JSON',
     ];
     if (vaultActions.includes(action)) {
-      handleVaultAction(action, message.payload).then(sendResponse);
+      respondWith(handleVaultAction(action, message.payload), sendResponse);
       return true;
     }
 
@@ -410,6 +434,84 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
         await repo.delete(String(payload?.id ?? ''));
         return { status: 'ok' };
       }
+      case 'EXPORT_PROFILE_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        // WARNING: decrypted plaintext JSON (contains PII) — the UI must warn.
+        const json = await repo.exportProfileJson(String(payload?.id ?? ''));
+        return { status: 'ok', json };
+      }
+      case 'EXPORT_PROFILES_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const id = String(payload?.id ?? '');
+        const json = id ? await repo.exportProfileJson(id) : await repo.exportProfilesJson();
+        return { status: 'ok', json };
+      }
+      case 'PREVIEW_PROFILE_IMPORT': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const json = String(payload?.json ?? '');
+        if (!json) throw new Error('Profile JSON is required');
+        return { status: 'ok', preview: await repo.previewProfilesJson(json) };
+      }
+      case 'IMPORT_PROFILE_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const json = String(payload?.json ?? '');
+        if (!json) throw new Error('Profile JSON is required');
+        const id = await repo.importProfileJson(json);
+        return { status: 'ok', id };
+      }
+      case 'IMPORT_PROFILES_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const json = String(payload?.json ?? '');
+        if (!json) throw new Error('Profile JSON is required');
+        const strategy = payload?.strategy === 'copy' ? 'copy' : 'skip';
+        return { status: 'ok', report: await repo.importProfilesJson(json, strategy) };
+      }
+      case 'LIST_APPLICATIONS': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        return { status: 'ok', applications: await repo.listApplications() };
+      }
+      case 'CREATE_APPLICATION': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const application = await repo.createApplication(payload?.application ?? {});
+        return { status: 'ok', application };
+      }
+      case 'UPDATE_APPLICATION': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const application = await repo.updateApplication(
+          String(payload?.id ?? ''),
+          payload?.patch ?? {},
+        );
+        return { status: 'ok', application };
+      }
+      case 'DELETE_APPLICATION': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        await repo.deleteApplication(String(payload?.id ?? ''));
+        return { status: 'ok' };
+      }
+      case 'EXPORT_APPLICATION_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        // WARNING: decrypted plaintext JSON (contains PII) — the UI must warn.
+        return { status: 'ok', json: await repo.exportApplicationJson(String(payload?.id ?? '')) };
+      }
+      case 'EXPORT_APPLICATIONS_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const id = String(payload?.id ?? '');
+        const json = id ? await repo.exportApplicationJson(id) : await repo.exportApplicationsJson();
+        return { status: 'ok', json };
+      }
+      case 'PREVIEW_APPLICATION_IMPORT': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const json = String(payload?.json ?? '');
+        if (!json) throw new Error('Application JSON is required');
+        return { status: 'ok', preview: await repo.previewApplicationsJson(json) };
+      }
+      case 'IMPORT_APPLICATIONS_JSON': {
+        if (!repo.isUnlocked()) throw new Error('Vault is locked');
+        const json = String(payload?.json ?? '');
+        if (!json) throw new Error('Application JSON is required');
+        const strategy = payload?.strategy === 'copy' ? 'copy' : 'skip';
+        return { status: 'ok', report: await repo.importApplicationsJson(json, strategy) };
+      }
       case 'ADD_DOCUMENT': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
         const contentBase64 = String(payload?.contentBase64 ?? '');
@@ -456,8 +558,8 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
         const passphrase = String(payload?.passphrase ?? '');
         if (!manifest || !passphrase) throw new Error('Backup manifest and passphrase are required');
         if (!repo.isUnlocked()) await repo.initialize(passphrase);
-        const restored = await restoreBackup(manifest, passphrase, repo);
-        return { status: 'ok', restored };
+        const result = await restoreBackup(manifest, passphrase, repo);
+        return { status: 'ok', restored: result.profiles, restoredApplications: result.applications };
       }
       case 'RECOVERY_REGENERATE': {
         if (!repo.isUnlocked()) throw new Error('Vault is locked');
@@ -503,7 +605,13 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
   } finally {
     opInProgress--;
     // A lock deferred during this operation applies now that it finished.
-    await enforceAutoLock();
+    // Never let auto-lock bookkeeping turn a completed operation into a
+    // rejected message (the caller would receive no response at all).
+    try {
+      await enforceAutoLock();
+    } catch (e) {
+      console.error('Auto-lock enforcement failed after operation:', e);
+    }
   }
 }
 

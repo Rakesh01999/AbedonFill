@@ -7,6 +7,14 @@
  * keeping the primary project's encrypted IndexedDB vault. Extension
  * pages never instantiate ProfilesRepository directly.
  */
+import type { JobApplicationRecord } from '@/core/vault/canonical-schema';
+import type {
+  ImportConflictStrategy,
+  ImportPreview,
+  ImportReport,
+} from '@/core/transfer/report';
+
+export type { JobApplicationRecord, ImportConflictStrategy, ImportPreview, ImportReport };
 
 export interface VaultState {
   initialized: boolean;
@@ -113,8 +121,13 @@ export interface BackgroundResponse {
 
 async function send(type: string, payload?: unknown): Promise<any> {
   const response = await chrome.runtime.sendMessage({ action: type, payload });
-  if (!response || response.status === 'error') {
-    throw new Error(response?.message || response?.error || `${type} failed`);
+  if (!response) {
+    // The worker returned nothing (it crashed, was reloaded, or did not know
+    // this action). Say what to do instead of only "<ACTION> failed".
+    throw new Error(`${type} failed: no response from the background service worker. Reload the extension and try again.`);
+  }
+  if (response.status === 'error') {
+    throw new Error(response.message || response.error || `${type} failed`);
   }
   return response;
 }
@@ -154,6 +167,95 @@ export async function updateProfile(id: string, data: any, label?: string): Prom
 
 export async function deleteProfile(id: string): Promise<void> {
   await send('DELETE_PROFILE', { id });
+}
+
+/** Export one profile as decrypted plaintext JSON. Contains PII — warn the user. */
+export async function exportProfileJson(id: string): Promise<string> {
+  const r = await send('EXPORT_PROFILE_JSON', { id });
+  return String(r.json ?? '');
+}
+
+/** Export one profile (id) or every profile as a versioned envelope. */
+export async function exportProfilesJson(id?: string): Promise<string> {
+  const r = await send('EXPORT_PROFILES_JSON', id ? { id } : {});
+  return String(r.json ?? '');
+}
+
+/** Validate profile JSON without writing anything. */
+export async function previewProfileImport(json: string): Promise<ImportPreview> {
+  const r = await send('PREVIEW_PROFILE_IMPORT', { json });
+  return r.preview as ImportPreview;
+}
+
+/** Import one profile (legacy single-record API). Returns the new profile id. */
+export async function importProfileJson(json: string): Promise<string> {
+  const r = await send('IMPORT_PROFILE_JSON', { json });
+  return String(r.id ?? '');
+}
+
+/** Import profiles from JSON. Never overwrites; 'copy' imports duplicates
+ *  under fresh ids instead of skipping them. */
+export async function importProfilesJson(
+  json: string,
+  strategy: ImportConflictStrategy = 'skip',
+): Promise<ImportReport> {
+  const r = await send('IMPORT_PROFILES_JSON', { json, strategy });
+  return r.report as ImportReport;
+}
+
+/* ---------- job application tracker ---------- */
+
+export async function listApplications(): Promise<JobApplicationRecord[]> {
+  const r = await send('LIST_APPLICATIONS');
+  return (r.applications ?? []) as JobApplicationRecord[];
+}
+
+export async function createApplication(
+  application: Partial<JobApplicationRecord>,
+): Promise<JobApplicationRecord> {
+  const r = await send('CREATE_APPLICATION', { application });
+  return r.application as JobApplicationRecord;
+}
+
+export async function updateApplication(
+  id: string,
+  patch: Partial<JobApplicationRecord>,
+): Promise<JobApplicationRecord> {
+  const r = await send('UPDATE_APPLICATION', { id, patch });
+  return r.application as JobApplicationRecord;
+}
+
+export async function deleteApplication(id: string): Promise<void> {
+  await send('DELETE_APPLICATION', { id });
+}
+
+/** Export one application (id) or the whole tracker as plaintext JSON.
+ *  Contains PII — the caller must warn the user. */
+export async function exportApplicationsJson(id?: string): Promise<string> {
+  const r = await send('EXPORT_APPLICATIONS_JSON', id ? { id } : {});
+  return String(r.json ?? '');
+}
+
+/** Export a single application by id. */
+export async function exportApplicationJson(id: string): Promise<string> {
+  const r = await send('EXPORT_APPLICATION_JSON', { id });
+  return String(r.json ?? '');
+}
+
+/** Validate tracker JSON without writing anything. */
+export async function previewApplicationImport(json: string): Promise<ImportPreview> {
+  const r = await send('PREVIEW_APPLICATION_IMPORT', { json });
+  return r.preview as ImportPreview;
+}
+
+/** Import tracker entries from JSON. Never overwrites; 'copy' imports
+ *  duplicates under fresh ids instead of skipping them. */
+export async function importApplicationsJson(
+  json: string,
+  strategy: ImportConflictStrategy = 'skip',
+): Promise<ImportReport> {
+  const r = await send('IMPORT_APPLICATIONS_JSON', { json, strategy });
+  return r.report as ImportReport;
 }
 
 export async function addDocument(
@@ -200,9 +302,15 @@ export async function disableProtection(): Promise<void> {
   await send('VAULT_DISABLE_PROTECTION');
 }
 
-export async function restoreBackup(manifest: unknown, passphrase: string): Promise<number> {
+export async function restoreBackup(
+  manifest: unknown,
+  passphrase: string,
+): Promise<{ profiles: number; applications: number }> {
   const r = await send('RESTORE_BACKUP', { manifest, passphrase });
-  return Number(r.restored ?? 0);
+  return {
+    profiles: Number(r.restored ?? 0),
+    applications: Number(r.restoredApplications ?? 0),
+  };
 }
 
 export async function regenerateRecoveryShares(): Promise<{

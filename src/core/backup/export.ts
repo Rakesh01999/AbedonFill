@@ -1,10 +1,12 @@
-import { 
-  ProfileRecord, 
-  DocumentRecord 
+import {
+  ProfileRecord,
+  DocumentRecord,
+  JobApplicationRecord,
 } from '@/core/vault/canonical-schema';
-import { 
-  deriveKey, 
-  decryptProfileData, 
+import {
+  deriveKey,
+  decryptProfileData,
+  decryptString,
   importDataKey,
   wrapKeyForStorage,
   unwrapKeyFromStorage,
@@ -13,6 +15,14 @@ import {
 } from '@/core/crypto/crypto';
 import { ProfilesRepository } from '@/core/repositories/profiles';
 import { getVaultDatabase } from '@/core/database/dexie';
+import {
+  CorruptedDataError,
+  IncompatibleSchemaError,
+  InvalidBackupError,
+  WrongPassphraseError,
+} from '@/core/errors';
+import { normalizeApplication, isApplicationRecordImportable } from '@/core/transfer/application-transfer';
+import { assertSafeJsonValue } from '@/core/transfer/common';
 
 export interface WrappedVaultKey {
   keyVersion: number;
@@ -39,7 +49,11 @@ export interface BackupManifest {
   id: string;
   /** Timestamp when the backup was created */
   createdAt: string;
-  /** Vault schema version at backup time */
+  /** Backup schema version.
+   *  v1: profiles only (legacy)
+   *  v2: profiles + optional encrypted tracker rows (`applications`).
+   *  v1 files restore unchanged; `applications` is optional so older
+   *  backups simply leave the tracker untouched. */
   schemaVersion: number;
   /** Vault key version at backup time */
   keyVersion: number;
@@ -62,12 +76,25 @@ export interface BackupManifest {
   profiles: BackupProfile[];
   /** Documents - metadata only; encrypted blobs are in the vault record */
   documents: DocumentRecord[];
+  /** Tracker rows (schema v2) - AES-GCM ciphertext only, never plaintext.
+   *  Absent in v1 backups; absent means "no tracker data to restore". */
+  applications?: BackupApplication[];
   /** Summary counts for UI display */
   summary: {
     totalProfiles: number;
     totalDocuments: number;
+    totalApplications?: number;
     encryptedBytesEstimate: number;
   };
+}
+
+/** One encrypted tracker row exactly as stored in IndexedDB. */
+export interface BackupApplication {
+  id: string;
+  /** Base64 AES-GCM ciphertext of the application JSON */
+  payload: string;
+  /** Base64 AES-GCM IV */
+  iv: string;
 }
 
 export interface BackupProfile {
@@ -139,6 +166,13 @@ export async function exportBackup(
   // repository.list() decrypts when unlocked; a backup must contain the
   // still-encrypted records exactly as persisted, never decrypted data.
   const allProfiles: ProfileRecord[] = await getVaultDatabase().profiles.toArray();
+  // Tracker rows are already encrypted with the vault key; copy them as-is.
+  const applicationRows = await getVaultDatabase().applications.toArray();
+  const backupApplications: BackupApplication[] = applicationRows.map((row) => ({
+    id: String(row.id),
+    payload: String(row.payload),
+    iv: String(row.iv),
+  }));
 
   // 3. Export each profile's encrypted data
   const backupProfiles: BackupProfile[] = allProfiles.map((profile) => {
@@ -180,7 +214,7 @@ export async function exportBackup(
   const manifest: BackupManifest = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
-    schemaVersion: 1,
+    schemaVersion: 2,
     keyVersion: 1,
     kdf: {
       memoryKib: 64,
@@ -196,22 +230,26 @@ export async function exportBackup(
     wrappedDataKey,
     profiles: backupProfiles,
     documents: allProfiles.length > 0 ? [] : [],
+    applications: backupApplications,
     summary: {
       totalProfiles: allProfiles.length,
       totalDocuments: 0,
+      totalApplications: backupApplications.length,
       encryptedBytesEstimate: 0,
     },
   };
 
-  // Count documents across all profiles
+  // Count documents across all profiles and estimate the encrypted payload.
   let totalDocs = 0;
+  let encryptedChars = 0;
   for (const prof of allProfiles) {
-    // The profile.data.documents should exist; count them
     const docs = prof.data.documents || [];
     totalDocs += docs.length;
+    encryptedChars += JSON.stringify(prof.data).length;
   }
+  for (const row of backupApplications) encryptedChars += row.payload.length + row.iv.length;
   manifest.summary.totalDocuments = totalDocs;
-  manifest.summary.encryptedBytesEstimate = totalDocs * 1024; // rough estimate
+  manifest.summary.encryptedBytesEstimate = Math.round(encryptedChars * 0.75); // base64 -> bytes
 
   return manifest;
 }
@@ -231,10 +269,20 @@ export function saveBackupFile(manifest: BackupManifest, filename: string): void
   URL.revokeObjectURL(url);
 }
 
-/** Restore vault from a backup manifest.
- *  Decrypts all profiles using the master passphrase and writes them
- *  back to the repository's IndexedDB.
- *  Returns the number of profiles restored, or throws on failure.
+export interface RestoreResult {
+  profiles: number;
+  applications: number;
+}
+
+/** Restore vault data from a backup manifest.
+ *
+ *  The whole file is validated and decrypted first; only then are profiles and
+ *  tracker rows re-encrypted under the current vault key and written in one
+ *  transaction. A wrong passphrase or a corrupt record therefore changes
+ *  nothing.
+ *
+ *  v1 backups (profiles only) restore exactly as before and leave the tracker
+ *  untouched. v2 backups restore both datasets.
  *
  *  Error conditions:
  *   - Wrong passphrase: throws { name: 'WrongPassphraseError' }
@@ -246,17 +294,39 @@ export async function restoreBackup(
   manifest: BackupManifest,
   masterPassword: string,
   repository?: ProfilesRepository,
-): Promise<number> {
-  // 1. Derive the vault key from the master password and the salt from the manifest
-  // manifest.kdf.salt is base64-encoded; decode to ArrayBuffer for deriveKey
+): Promise<RestoreResult> {
+  // 1. Structural validation before touching any key material.
+  if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.profiles)) {
+    throw new InvalidBackupError('Backup file has no profiles array');
+  }
+  try {
+    assertSafeJsonValue(manifest as unknown);
+  } catch {
+    throw new InvalidBackupError('Backup JSON is nested too deeply or contains unsafe keys');
+  }
+  const version = typeof manifest.schemaVersion === 'number' ? manifest.schemaVersion : 1;
+  if (version > 2) {
+    throw new IncompatibleSchemaError(`Backup schema version ${version} is incompatible with this AbedonFill build`);
+  }
+  if (manifest.applications !== undefined && !Array.isArray(manifest.applications)) {
+    throw new InvalidBackupError('Backup applications field is malformed');
+  }
+  if (!manifest.kdf || typeof manifest.kdf.salt !== 'string' || !manifest.kdf.salt) {
+    throw new InvalidBackupError('Backup is missing KDF parameters');
+  }
+
+  // 2. Derive the vault key from the backup passphrase and the manifest salt.
   const saltBytes = Uint8Array.from(atob(manifest.kdf.salt), (c) => c.charCodeAt(0));
   const saltBuffer = saltBytes.buffer.slice(0, saltBytes.byteLength) as ArrayBuffer;
   let key: CryptoKey;
   if (manifest.wrappedDataKey) {
-    // Backup carries the data key wrapped under the backup passphrase.
-    const kek = await deriveKey(masterPassword, saltBuffer);
-    const raw = await unwrapKeyFromStorage(kek, manifest.wrappedDataKey);
-    key = await importDataKey(raw);
+    try {
+      const kek = await deriveKey(masterPassword, saltBuffer);
+      const raw = await unwrapKeyFromStorage(kek, manifest.wrappedDataKey);
+      key = await importDataKey(raw);
+    } catch {
+      throw new WrongPassphraseError('Wrong backup passphrase');
+    }
   } else {
     key = await deriveKey(masterPassword, saltBuffer);
     // Same-vault fallback: if the data key was re-wrapped under a different
@@ -276,82 +346,65 @@ export async function restoreBackup(
     }
   }
 
-  // 2. Validate schema version compatibility
-  if (manifest.schemaVersion > 1) {
-    throw new IncompatibleSchemaError(manifest.schemaVersion);
-  }
-
-  // 3. Restore each profile
-  let restoredCount = 0;
+  // 3. Decrypt and validate EVERY record before writing anything.
+  const decryptedProfiles: Array<{
+    id?: string; label: string; schemaVersion?: number; sessionVersion?: number;
+    createdAt?: string; updatedAt?: string; data: import('@/core/vault/canonical-schema').ProfileData;
+  }> = [];
   for (const bp of manifest.profiles) {
+    if (!bp || typeof bp !== 'object' || typeof bp.label !== 'string' || !bp.encryptedData) {
+      throw new InvalidBackupError('Backup contains a malformed profile record');
+    }
     try {
-      // Decrypt the profile data
-      const decryptedData = await decryptProfileData(key, bp.encryptedData);
-
-      // Write to IndexedDB via the repository
-      // The profile record is built inline and passed to create()
-      const profileRecord: import('@/core/vault/canonical-schema').ProfileRecord = {
-        id: bp.id,
-        sessionVersion: bp.sessionVersion,
-        schemaVersion: bp.schemaVersion,
+      decryptedProfiles.push({
+        id: typeof bp.id === 'string' ? bp.id : undefined,
         label: bp.label,
+        schemaVersion: bp.schemaVersion,
+        sessionVersion: bp.sessionVersion,
         createdAt: bp.createdAt,
         updatedAt: bp.updatedAt,
-        data: decryptedData,
-      };
-
-      // Re-encrypt under the target repository's current vault key. Callers
-      // should pass their unlocked repository; a fresh instance would not be
-      // unlocked and create() would fail (or fall back to auto-init).
-      const repo = repository ?? new ProfilesRepository();
-      await repo.create(bp.label, profileRecord.data as any); // will re-encrypt with current vault key
-
-      restoredCount++;
-    } catch (err: any) {
-      // Re-throw with context if it's a known error
-      if (err.name === 'WrongPassphraseError' || err.name === 'CorruptedDataError') {
-        throw err;
-      }
-      // If decryption fails, it's likely wrong password or corrupted data
-      throw new Error(`Failed to restore profile ${bp.id}: ${err.message}`);
+        data: await decryptProfileData(key, bp.encryptedData as EncryptedProfileData),
+      });
+    } catch {
+      throw new CorruptedDataError('Profile data could not be decrypted (wrong passphrase or corrupted backup)');
     }
   }
 
-  // 4. Restore documents metadata (blobs are stored separately; this restores the record index)
-  // Documents metadata is already in the manifest; the actual encrypted blobs
-  // would need to be restored from the backup file's blob storage.
-
-  return restoredCount;
-}
-
-/** Error class for wrong passphrase during backup restore. */
-export class WrongPassphraseError extends Error {
-  constructor() {
-    super('Wrong master passphrase. Unable to decrypt backup data.');
-    this.name = 'WrongPassphraseError';
+  const decryptedApplications: JobApplicationRecord[] = [];
+  for (const row of manifest.applications ?? []) {
+    if (!row || typeof row.id !== 'string' || typeof row.payload !== 'string' || typeof row.iv !== 'string') {
+      throw new InvalidBackupError('Backup contains a malformed tracker record');
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await decryptString(key, row.payload, row.iv));
+    } catch {
+      throw new CorruptedDataError('Tracker data could not be decrypted (wrong passphrase or corrupted backup)');
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new InvalidBackupError('Backup tracker record is not an application object');
+    }
+    const parsed = normalizeApplication(raw as Record<string, unknown>);
+    if (!isApplicationRecordImportable(parsed)) {
+      throw new InvalidBackupError('Backup tracker record failed validation');
+    }
+    const fields = { ...parsed } as Partial<typeof parsed>;
+    delete fields.index;
+    delete fields.issues;
+    delete fields.fingerprint;
+    delete fields.id;
+    delete fields.createdAt;
+    delete fields.updatedAt;
+    const now = new Date().toISOString();
+    decryptedApplications.push({
+      ...(fields as Omit<JobApplicationRecord, 'id' | 'createdAt' | 'updatedAt'>),
+      id: row.id,
+      createdAt: parsed.createdAt ?? now,
+      updatedAt: parsed.updatedAt ?? now,
+    });
   }
-}
 
-/** Error class for corrupted or tampered backup data. */
-export class CorruptedDataError extends Error {
-  constructor() {
-    super('Backup data is corrupted or tampered with.');
-    this.name = 'CorruptedDataError';
-  }
-}
-
-/** Error class for incompatible backup schema version. */
-export class IncompatibleSchemaError extends Error {
-  constructor(version: number) {
-    super(`Backup schema version ${version} is incompatible.`);
-    this.name = 'IncompatibleSchemaError';
-  }
-}
-
-/** Error class for invalid or malformed backup file. */
-export class InvalidBackupError extends Error {
-  constructor() {
-    super('Invalid or malformed backup file.');
-    this.name = 'InvalidBackupError';
-  }
+  // 4. Re-encrypt under the target vault key and write both stores atomically.
+  const repo = repository ?? new ProfilesRepository();
+  return repo.restoreBackupData(decryptedProfiles, decryptedApplications);
 }

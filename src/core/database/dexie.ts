@@ -1,7 +1,10 @@
 import Dexie, { type Table } from 'dexie';
 
-/** Vault database schema version - increment on migration */
-const DATABASE_VERSION = 1;
+/** Vault database schema version - increment on migration
+ *  v1: profiles, vault, education, experience, documents
+ *  v2: + applications (job application tracker, encrypted payloads)
+ */
+const DATABASE_VERSION = 2;
 
 /** Profile data model matching the canonical schema */
 interface ProfileData {
@@ -72,16 +75,21 @@ class VaultDatabase extends Dexie {
   education!: Table<any, string>;
   experience!: Table<any, string>;
   documents!: Table<any, string>;
+  applications!: Table<any, string>;
 
   constructor() {
     super('AbedonFillVault');
-    // Define stores on constructor for Dexie 4+ compatibility
-    this.version(DATABASE_VERSION).stores({
+    // Define stores on constructor for Dexie 4+ compatibility.
+    // Each version only declares its changes; Dexie keeps earlier stores.
+    this.version(1).stores({
       profiles: 'id',
       vault: 'id',
       education: 'id',
       experience: 'id',
       documents: 'id',
+    });
+    this.version(DATABASE_VERSION).stores({
+      applications: 'id',
     });
   }
 }
@@ -124,6 +132,11 @@ export function getExperienceStore() {
 /** Get the documents store */
 export function getDocumentsStore() {
   return getVaultDatabase().documents;
+}
+
+/** Get the job-application tracker store (encrypted payload rows) */
+export function getApplicationsStore() {
+  return getVaultDatabase().applications;
 }
 
 /** Schema validation using simple runtime checks (no ZOD dependency) */

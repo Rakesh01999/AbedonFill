@@ -260,13 +260,18 @@ export async function encryptProfileData(
   key: CryptoKey,
   data: ProfileData,
 ): Promise<EncryptedProfileData> {
-  const eduCount = data.education.length;
+  // Legacy vault records may predate optional sections (documents, skills,
+  // custom fields, repeatable education/experience). Treat a missing section
+  // as empty instead of failing the whole vault operation.
+  const education = data?.education ?? [];
+  const experience = data?.experience ?? [];
+  const eduCount = education.length;
   const all = await Promise.all([
-    ...data.education.map(async (record) => {
+    ...education.map(async (record) => {
       const encrypted = await encryptEducationRecord(key, record);
       return { ...record, ...encrypted } as EducationRecord;
     }),
-    ...data.experience.map(async (record) => {
+    ...experience.map(async (record) => {
       const encrypted = await encryptExperienceRecord(key, record);
       return { ...record, ...encrypted } as ExperienceRecord;
     }),
@@ -275,18 +280,18 @@ export async function encryptProfileData(
   const encryptedExperience = all.slice(eduCount);
 
   const result: EncryptedProfileData = {
-    personal: await encryptFieldSet(key, data.personal),
-    identity: await encryptFieldSet(key, data.identity),
-    address: await encryptFieldSet(key, data.address),
+    personal: await encryptFieldSet(key, data?.personal ?? {}),
+    identity: await encryptFieldSet(key, data?.identity ?? {}),
+    address: await encryptFieldSet(key, data?.address ?? {}),
     education: encryptedEducation,
     experience: encryptedExperience,
-    skills: data.skills, // skills are non-sensitive; left as plain
-    documents: data.documents.map((doc) => ({
+    skills: data?.skills ?? [], // skills are non-sensitive; left as plain
+    documents: (data?.documents ?? []).map((doc) => ({
       ...doc,
       // encryptedBlob, iv, salt are already stored encrypted;
       // we just ensure they're preserved as-is.
     })),
-    customFields: data.customFields,
+    customFields: data?.customFields ?? {},
   };
 
   return result;
@@ -299,13 +304,15 @@ export async function decryptProfileData(
   key: CryptoKey,
   data: EncryptedProfileData,
 ): Promise<ProfileData> {
-  const personal = await decryptFieldSet(key, data.personal);
-  const identity = await decryptFieldSet(key, data.identity);
-  const address = await decryptFieldSet(key, data.address);
-  const eduCount = data.education.length;
+  const personal = await decryptFieldSet(key, data?.personal ?? {});
+  const identity = await decryptFieldSet(key, data?.identity ?? {});
+  const address = await decryptFieldSet(key, data?.address ?? {});
+  const education = data?.education ?? [];
+  const experience = data?.experience ?? [];
+  const eduCount = education.length;
   const all = await Promise.all([
-    ...data.education.map((record) => decryptEducationRecord(key, record)),
-    ...data.experience.map((record) => decryptExperienceRecord(key, record)),
+    ...education.map((record) => decryptEducationRecord(key, record)),
+    ...experience.map((record) => decryptExperienceRecord(key, record)),
   ]);
   const decryptedEducation = all.slice(0, eduCount);
   const decryptedExperience = all.slice(eduCount);
@@ -316,13 +323,13 @@ export async function decryptProfileData(
     address,
     education: decryptedEducation,
     experience: decryptedExperience,
-    skills: data.skills,
-    documents: data.documents.map((doc) => ({
+    skills: data?.skills ?? [],
+    documents: (data?.documents ?? []).map((doc) => ({
       ...doc,
       // encryptedBlob, iv, salt are already stored encrypted;
       // we just ensure they're preserved as-is.
     })),
-    customFields: data.customFields,
+    customFields: data?.customFields ?? {},
   };
 }
 

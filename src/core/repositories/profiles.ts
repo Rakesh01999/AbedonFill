@@ -7,7 +7,14 @@
  *  Recovery key flow: if master passphrase is lost, recovery shares can restore vault access.
  *  @see docs/PRD.md §5.3, §9.4, §12.3
  */
-import { ProfileRecord, ProfileData, EducationRecord, ExperienceRecord, DocumentRecord } from '@/core/vault/canonical-schema';
+import {
+  ProfileRecord,
+  ProfileData,
+  DocumentRecord,
+  JobApplicationRecord,
+  ApplicationStatus,
+  APPLICATION_STATUSES,
+} from '@/core/vault/canonical-schema';
 import { getVaultDatabase, isValidProfile } from '@/core/database/dexie';
 import {
   deriveKey,
@@ -27,10 +34,98 @@ import {
   type WrappedKeyBlob,
 } from '@/core/crypto/crypto';
 import { WrongPassphraseError, CorruptedDataError } from '@/core/errors';
+import {
+  buildProfileTransferEnvelope,
+  parseProfileTransfer,
+  isProfileRecordImportable,
+  type ProfileTransferRecord,
+} from '@/core/transfer/profile-transfer';
+import {
+  buildApplicationTransferEnvelope,
+  parseApplicationTransfer,
+  isApplicationRecordImportable,
+} from '@/core/transfer/application-transfer';
+import {
+  contentFingerprint,
+} from '@/core/transfer/common';
+import type {
+  ImportConflictStrategy,
+  ImportPreview,
+  ImportRecordPreview,
+  ImportReport,
+} from '@/core/transfer/report';
 
 
 /** Vault lock state */
 export type VaultLockState = 'locked' | 'unlocked';
+
+/* ---------- tracker helpers ---------- */
+
+const isApplicationStatus = (v: unknown): v is ApplicationStatus =>
+  typeof v === 'string' && (APPLICATION_STATUSES as string[]).includes(v);
+
+const APPLICATION_TEXT_FIELDS = [
+  'profileId', 'company', 'role', 'location', 'employmentType', 'department',
+  'source', 'appliedThrough', 'url', 'appliedAt', 'deadline', 'interviewAt',
+  'followUpAt', 'salary', 'contact', 'contactPerson', 'contactEmail',
+  'contactPhone', 'notes',
+] as const;
+
+/** Keep only known tracker fields, trimmed. Only fields present in the input
+ *  are returned, so this doubles as a safe patch normalizer. */
+function normalizeApplicationPatch(input: Partial<JobApplicationRecord>): Partial<JobApplicationRecord> {
+  const out: Partial<JobApplicationRecord> = {};
+  for (const key of APPLICATION_TEXT_FIELDS) {
+    const value = input[key];
+    if (value !== undefined) out[key] = typeof value === 'string' ? value.trim() : '';
+  }
+  if (input.status !== undefined) out.status = isApplicationStatus(input.status) ? input.status : 'interested';
+  return out;
+}
+
+/** Full record fields for a new tracker entry. */
+function normalizeApplicationInput(
+  input: Partial<JobApplicationRecord>,
+): Omit<JobApplicationRecord, 'id' | 'createdAt' | 'updatedAt'> {
+  const p = normalizeApplicationPatch(input);
+  return {
+    profileId: p.profileId,
+    company: p.company ?? '',
+    role: p.role ?? '',
+    location: p.location,
+    employmentType: p.employmentType,
+    department: p.department,
+    source: p.source,
+    appliedThrough: p.appliedThrough,
+    url: p.url,
+    status: p.status ?? 'interested',
+    appliedAt: p.appliedAt,
+    deadline: p.deadline,
+    interviewAt: p.interviewAt,
+    followUpAt: p.followUpAt,
+    salary: p.salary,
+    contact: p.contact,
+    contactPerson: p.contactPerson,
+    contactEmail: p.contactEmail,
+    contactPhone: p.contactPhone,
+    notes: p.notes,
+  };
+}
+
+/** Dedupe identity used by JSON import (no id, so re-imports don't duplicate). */
+function applicationFingerprint(a: Pick<JobApplicationRecord, 'company' | 'role' | 'appliedAt'>): string {
+  return contentFingerprint([a.company, a.role, a.appliedAt]);
+}
+
+/** Dedupe identity for profiles: label + the strongest contact fields. */
+function profileFingerprint(p: ProfileRecord): string {
+  return contentFingerprint([
+    p.label,
+    p.data.personal?.fullName,
+    p.data.personal?.email,
+    p.data.personal?.phone,
+  ]);
+}
 
 /** Repository for profile CRUD operations.
  *  All writes go through validation and encryption; reads return normalized decrypted data.
@@ -696,176 +791,501 @@ export class ProfilesRepository {
     await this.unlock(masterPassword);
   }
 
-  /** Export a profile as decrypted JSON for backup/transfer.
-   *  The returned JSON contains human-readable (decrypted) profile data.
-   *  Does NOT include the vault key or passphrase.
-   */
-  async exportProfileJson(id: string): Promise<string> {
-    const profile = await this.read(id);
-    const decrypted = profile.data;
-    return JSON.stringify({
-      id: profile.id,
-      label: profile.label,
-      createdAt: profile.createdAt,
-      updatedAt: profile.updatedAt,
-      schemaVersion: profile.schemaVersion,
-      data: {
-        personal: {
-          fullName: decrypted.personal?.fullName,
-          nameBn: decrypted.personal?.nameBn,
-          nameEn: decrypted.personal?.nameEn,
-          email: decrypted.personal?.email,
-          phone: decrypted.personal?.phone,
-        },
-        identity: {
-          nid: decrypted.identity?.nid,
-          dateOfBirth: decrypted.identity?.dateOfBirth,
-          gender: decrypted.identity?.gender,
-          nationality: decrypted.identity?.nationality,
-        },
-        address: {
-          presentAddress: decrypted.address?.presentAddress
-            ? {
-                line1: decrypted.address.presentAddress.line1,
-                division: decrypted.address.presentAddress.division,
-                district: decrypted.address.presentAddress.district,
-                upazila: decrypted.address.presentAddress.upazila,
-                postcode: decrypted.address.presentAddress.postcode,
-              }
-            : undefined,
-          permanentAddress: decrypted.address?.permanentAddress
-            ? {
-                line1: decrypted.address.permanentAddress.line1,
-                division: decrypted.address.permanentAddress.division,
-                district: decrypted.address.permanentAddress.district,
-                upazila: decrypted.address.permanentAddress.upazila,
-                postcode: decrypted.address.permanentAddress.postcode,
-              }
-            : undefined,
-        },
-        education: decrypted.education.map((edu: EducationRecord) => ({
-          exam: edu.exam,
-          result: edu.result,
-          year: edu.year,
-          roll: edu.roll,
-          registration: edu.registration,
-          organization: edu.organization,
-          title: edu.title,
-          from: edu.from,
-          to: edu.to,
-          responsibilities: edu.responsibilities,
-          reference: edu.reference,
-        })),
-        experience: decrypted.experience.map((exp: ExperienceRecord) => ({
-          title: exp.title,
-          company: exp.company,
-          from: exp.from,
-          to: exp.to,
-          responsibilities: exp.responsibilities,
-          reference: exp.reference,
-        })),
-        skills: decrypted.skills,
-        documents: decrypted.documents.map((doc: DocumentRecord) => ({
-          name: doc.name,
-          type: doc.type,
-          issueYear: doc.issueYear,
-          issuePlace: doc.issuePlace,
-        })),
-        customFields: decrypted.customFields,
-      },
-    }, null, 2);
-  }
+  /* ========================================================================
+   *  Portable JSON transfer (profiles)
+   * ====================================================================== */
 
-  /** Import a profile from decrypted JSON data.
-   *  The JSON must have been produced by exportProfileJson() or have the same schema.
-   *  The profile will be encrypted at rest using the current vault key.
-   *  Throws if the vault is locked or the JSON format is invalid.
-   */
-  async importProfileJson(jsonStr: string): Promise<string> {
-    const parsed = JSON.parse(jsonStr);
-
-    // Validate required fields
-    if (!parsed.id || !parsed.label || !parsed.data) {
-      throw new Error('Invalid profile JSON: missing required fields');
-    }
-
-    // Reconstruct the profile data structure
-    const rawData: ProfileData = {
-      personal: {
-        fullName: parsed.data.personal?.fullName,
-        nameBn: parsed.data.personal?.nameBn,
-        nameEn: parsed.data.personal?.nameEn,
-        email: parsed.data.personal?.email,
-        phone: parsed.data.personal?.phone,
-      },
-      identity: {
-        nid: parsed.data.identity?.nid,
-        dateOfBirth: parsed.data.identity?.dateOfBirth,
-        gender: parsed.data.identity?.gender,
-        nationality: parsed.data.identity?.nationality,
-      },
-      address: {
-        presentAddress: parsed.data.address?.presentAddress
-          ? {
-              line1: parsed.data.address.presentAddress.line1 || '',
-              division: parsed.data.address.presentAddress.division || '',
-              district: parsed.data.address.presentAddress.district || '',
-              upazila: parsed.data.address.presentAddress.upazila || '',
-              postcode: parsed.data.address.presentAddress.postcode || '',
-            }
-          : { line1: '', division: '', district: '', upazila: '', postcode: '' },
-        permanentAddress: parsed.data.address?.permanentAddress
-          ? {
-              line1: parsed.data.address.permanentAddress.line1 || '',
-              division: parsed.data.address.permanentAddress.division || '',
-              district: parsed.data.address.permanentAddress.district || '',
-              upazila: parsed.data.address.permanentAddress.upazila || '',
-              postcode: parsed.data.address.permanentAddress.postcode || '',
-            }
-          : { line1: '', division: '', district: '', upazila: '', postcode: '' },
-      },
-      education: (parsed.data.education || []).map((edu: any) => ({
-        exam: edu.exam,
-        result: edu.result,
-        year: edu.year,
-        roll: edu.roll,
-        registration: edu.registration,
-        organization: edu.organization,
-        title: edu.title,
-        from: edu.from || '',
-        to: edu.to || '',
-        responsibilities: edu.responsibilities || '',
-        reference: edu.reference || '',
-      })),
-      experience: (parsed.data.experience || []).map((exp: any) => ({
-        title: exp.title,
-        company: exp.company,
-        from: exp.from || '',
-        to: exp.to || '',
-        responsibilities: exp.responsibilities || '',
-        reference: exp.reference || '',
-      })),
-      skills: parsed.data.skills || [],
-      documents: (parsed.data.documents || []).map((doc: any) => ({
-        name: doc.name || 'Document',
-        type: doc.type || 'OTHER',
+  /** Metadata-only document view for JSON transfer: contents are encrypted
+   *  per vault and stay in the encrypted backup, never in a plaintext file. */
+  private static transferProfileData(data: ProfileData): ProfileData {
+    // Legacy records may lack optional sections. Default them here so one old
+    // profile cannot break a bulk export; nothing existing is discarded.
+    const source = data ?? ({} as ProfileData);
+    return {
+      ...source,
+      personal: source.personal ?? {},
+      identity: source.identity ?? {},
+      address: source.address ?? { presentAddress: {}, permanentAddress: {} },
+      education: source.education ?? [],
+      experience: source.experience ?? [],
+      skills: source.skills ?? [],
+      customFields: source.customFields ?? {},
+      documents: (source.documents ?? []).map((doc) => ({
+        name: doc.name,
+        type: doc.type,
         issueYear: doc.issueYear,
         issuePlace: doc.issuePlace,
         encryptedBlob: '',
         iv: '',
         salt: '',
       })),
-      customFields: parsed.data.customFields || {},
     };
+  }
 
-    // Validate the constructed profile
-    if (!isValidProfile(rawData)) {
-      throw new Error('Invalid profile JSON data');
+  private static toProfileTransferRecord(profile: ProfileRecord): ProfileTransferRecord {
+    return {
+      id: profile.id,
+      label: profile.label,
+      createdAt: profile.createdAt,
+      updatedAt: profile.updatedAt,
+      schemaVersion: profile.schemaVersion,
+      data: ProfilesRepository.transferProfileData(profile.data),
+    };
+  }
+
+  /** Export a single profile as a versioned, decrypted JSON envelope.
+   *  Does NOT include the vault key or passphrase. Document contents are
+   *  omitted (they stay in the encrypted vault backup). */
+  async exportProfileJson(id: string): Promise<string> {
+    const profile = await this.read(id);
+    return JSON.stringify(
+      buildProfileTransferEnvelope([ProfilesRepository.toProfileTransferRecord(profile)]),
+      null,
+      2,
+    );
+  }
+
+  /** Export every profile in one versioned JSON envelope.
+   *  Reads each record individually so a failure is reported with the profile
+   *  that caused it (and so an empty vault still yields a valid envelope). */
+  async exportProfilesJson(): Promise<string> {
+    const records = await this.db.profiles.toArray();
+    const exported: ProfileTransferRecord[] = [];
+    for (const record of records) {
+      try {
+        const profile = await this.read(record.id);
+        exported.push(ProfilesRepository.toProfileTransferRecord(profile));
+      } catch (e) {
+        const label = record.label || record.id;
+        throw new Error(`Profile “${label}” could not be exported: ${(e as Error).message}`);
+      }
+    }
+    return JSON.stringify(
+      buildProfileTransferEnvelope(exported),
+      null,
+      2,
+    );
+  }
+
+  /** Validate a profile JSON file and describe what an import would do.
+   *  Reads only: no record is created, changed or deleted. */
+  async previewProfilesJson(jsonStr: string): Promise<ImportPreview> {
+    const parsed = parseProfileTransfer(jsonStr);
+    const existing = await this.list();
+    const existingIds = new Set(existing.map((p) => p.id));
+    const existingFingerprints = new Set(existing.map(profileFingerprint));
+    const seenIds = new Set<string>();
+    const seenFingerprints = new Set<string>();
+
+    const records: ImportRecordPreview[] = parsed.records.map((record) => {
+      const issues = [...record.issues];
+      const importable = isProfileRecordImportable(record);
+      const idConflict = !!record.id && (existingIds.has(record.id) || seenIds.has(record.id));
+      const fpConflict = existingFingerprints.has(record.fingerprint) || seenFingerprints.has(record.fingerprint);
+      if (record.id) seenIds.add(record.id);
+      seenFingerprints.add(record.fingerprint);
+      if (idConflict) {
+        issues.push({ code: 'duplicate-id', severity: 'warning', detail: `Profile id ${record.id} already exists` });
+      }
+      if (fpConflict) {
+        issues.push({ code: 'duplicate-content', severity: 'warning', detail: 'A profile with the same label/contact already exists' });
+      }
+      return {
+        index: record.index,
+        status: !importable ? 'invalid' : idConflict || fpConflict ? 'duplicate' : 'new',
+        label: record.label || `#${record.index + 1}`,
+        targetId: record.id,
+        issues,
+      };
+    });
+
+    return {
+      total: records.length,
+      importable: records.filter((r) => r.status === 'new').length,
+      invalid: records.filter((r) => r.status === 'invalid').length,
+      duplicates: records.filter((r) => r.status === 'duplicate').length,
+      records,
+      issues: parsed.issues,
+    };
+  }
+
+  /** Import profiles from JSON. Every selected record is validated first;
+   *  writes happen in one Dexie transaction so a failure cannot leave a
+   *  half-imported vault. 'skip' keeps existing records untouched; 'copy'
+   *  imports a duplicate under a fresh id instead of overwriting anything. */
+  async importProfilesJson(jsonStr: string, strategy: ImportConflictStrategy = 'skip'): Promise<ImportReport> {
+    const parsed = parseProfileTransfer(jsonStr);
+    const existing = await this.list();
+    const existingIds = new Set(existing.map((p) => p.id));
+    const existingFingerprints = new Set(existing.map(profileFingerprint));
+    const now = new Date().toISOString();
+    const prepared: ProfileRecord[] = [];
+    const records: ImportReport['records'] = [];
+
+    for (const record of parsed.records) {
+      const issues = [...record.issues];
+      if (!isProfileRecordImportable(record)) {
+        records.push({
+          index: record.index, status: 'invalid', outcome: 'invalid',
+          label: record.label || `#${record.index + 1}`, issues,
+        });
+        continue;
+      }
+      const idConflict = !!record.id && existingIds.has(record.id);
+      const fpConflict = existingFingerprints.has(record.fingerprint);
+      if ((idConflict || fpConflict) && strategy === 'skip') {
+        records.push({
+          index: record.index, status: 'duplicate', outcome: 'skipped',
+          label: record.label, targetId: record.id, issues,
+        });
+        continue;
+      }
+      const targetId = idConflict || !record.id ? crypto.randomUUID() : record.id;
+      existingIds.add(targetId);
+      existingFingerprints.add(record.fingerprint);
+      prepared.push({
+        id: targetId,
+        label: record.label,
+        sessionVersion: 1,
+        schemaVersion: record.schemaVersion ?? 1,
+        createdAt: record.createdAt ?? now,
+        updatedAt: now,
+        data: record.data,
+      });
+      records.push({
+        index: record.index,
+        status: idConflict || fpConflict ? 'duplicate' : 'new',
+        outcome: 'imported',
+        label: record.label,
+        targetId,
+        issues,
+      });
     }
 
-    // Create the profile (this will encrypt the data)
-    const id = await this.create(parsed.label, rawData);
-    return id;
+    if (prepared.length) {
+      const key = this.requireVaultKey();
+      // Encrypt before opening the transaction: any failure leaves the vault
+      // exactly as it was.
+      const encrypted = await Promise.all(
+        prepared.map(async (profile) => ({
+          ...profile,
+          data: await encryptProfileData(key, profile.data),
+        })),
+      );
+      await this.db.transaction('rw', this.db.profiles, async () => {
+        for (const profile of encrypted) await this.db.profiles.put(profile);
+      });
+    }
+
+    return {
+      imported: records.filter((r) => r.outcome === 'imported').length,
+      skipped: records.filter((r) => r.outcome === 'skipped').length,
+      invalid: records.filter((r) => r.outcome === 'invalid').length,
+      duplicates: records.filter((r) => r.status === 'duplicate').length,
+      records,
+    };
+  }
+
+  /** Backward-compatible single-profile import. Never overwrites: a
+   *  duplicate id/content is imported as a copy and its new id returned. */
+  async importProfileJson(jsonStr: string): Promise<string> {
+    const parsed = parseProfileTransfer(jsonStr);
+    if (!parsed.records.some(isProfileRecordImportable)) {
+      throw new Error('Invalid profile JSON: no importable profile found');
+    }
+    const report = await this.importProfilesJson(jsonStr, 'copy');
+    const imported = report.records.find((r) => r.outcome === 'imported');
+    if (!imported?.targetId) throw new Error('Profile could not be imported');
+    return imported.targetId;
+  }
+
+  /* ========================================================================
+   *  Job application tracker (PRD FR-017)
+   *  Records are encrypted at rest with the vault key; only the opaque id
+   *  and the AES-GCM ciphertext/IV are stored in IndexedDB.
+   * ====================================================================== */
+
+  private requireVaultKey(): CryptoKey {
+    if (!this.vaultKey) {
+      throw new Error('Vault not initialized; call initialize() first.');
+    }
+    return this.vaultKey;
+  }
+
+  /** Persist one tracker record as an encrypted payload row. */
+  private async putApplication(record: JobApplicationRecord): Promise<void> {
+    const { encryptedBlob, iv } = await encryptString(this.requireVaultKey(), JSON.stringify(record));
+    await this.db.applications.put({ id: record.id, payload: encryptedBlob, iv });
+  }
+
+  /** Read and decrypt a single tracker row. */
+  private async readApplication(id: string): Promise<JobApplicationRecord | null> {
+    const row = await this.db.applications.get(id);
+    if (!row) return null;
+    const json = await decryptString(this.requireVaultKey(), row.payload, row.iv);
+    return JSON.parse(json) as JobApplicationRecord;
+  }
+
+  /** All tracked applications, most recently updated first. */
+  async listApplications(): Promise<JobApplicationRecord[]> {
+    const key = this.requireVaultKey();
+    const rows = await this.db.applications.toArray();
+    const records: JobApplicationRecord[] = [];
+    for (const row of rows) {
+      const json = await decryptString(key, row.payload, row.iv);
+      records.push(JSON.parse(json) as JobApplicationRecord);
+    }
+    return records.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+
+  /** Create a tracker entry. Company or role is required. */
+  async createApplication(input: Partial<JobApplicationRecord>): Promise<JobApplicationRecord> {
+    this.requireVaultKey();
+    const now = new Date().toISOString();
+    const record: JobApplicationRecord = {
+      ...normalizeApplicationInput(input),
+      id: crypto.randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!record.company && !record.role) throw new Error('Company or role is required');
+    await this.putApplication(record);
+    return record;
+  }
+
+  /** Update a tracker entry (only known fields are applied). */
+  async updateApplication(id: string, patch: Partial<JobApplicationRecord>): Promise<JobApplicationRecord> {
+    const existing = await this.readApplication(id);
+    if (!existing) throw new Error('Application not found');
+    const merged: JobApplicationRecord = {
+      ...existing,
+      ...normalizeApplicationPatch(patch),
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!merged.company && !merged.role) throw new Error('Company or role is required');
+    await this.putApplication(merged);
+    return merged;
+  }
+
+  async deleteApplication(id: string): Promise<void> {
+    this.requireVaultKey();
+    await this.db.applications.delete(id);
+  }
+
+  /** Export one tracked application as a versioned JSON envelope. */
+  async exportApplicationJson(id: string): Promise<string> {
+    const record = await this.readApplication(id);
+    if (!record) throw new Error('Application not found');
+    return JSON.stringify(buildApplicationTransferEnvelope([record]), null, 2);
+  }
+
+  /** Export the whole tracker as a versioned JSON envelope.
+   *  WARNING: the result is DECRYPTED and contains PII in plaintext. */
+  async exportApplicationsJson(): Promise<string> {
+    return JSON.stringify(buildApplicationTransferEnvelope(await this.listApplications()), null, 2);
+  }
+
+  /** Validate a tracker JSON file and describe what an import would do. */
+  async previewApplicationsJson(jsonStr: string): Promise<ImportPreview> {
+    const parsed = parseApplicationTransfer(jsonStr);
+    const existing = await this.listApplications();
+    const existingIds = new Set(existing.map((a) => a.id));
+    const existingFingerprints = new Set(existing.map(applicationFingerprint));
+    const seenIds = new Set<string>();
+    const seenFingerprints = new Set<string>();
+
+    const records: ImportRecordPreview[] = parsed.records.map((record) => {
+      const issues = [...record.issues];
+      const importable = isApplicationRecordImportable(record);
+      const idConflict = !!record.id && (existingIds.has(record.id) || seenIds.has(record.id));
+      const fpConflict = existingFingerprints.has(record.fingerprint) || seenFingerprints.has(record.fingerprint);
+      if (record.id) seenIds.add(record.id);
+      seenFingerprints.add(record.fingerprint);
+      if (idConflict) issues.push({ code: 'duplicate-id', severity: 'warning', detail: `Application id ${record.id} already exists` });
+      if (fpConflict) issues.push({ code: 'duplicate-content', severity: 'warning', detail: 'An application with the same company/title/date already exists' });
+      return {
+        index: record.index,
+        status: !importable ? 'invalid' : idConflict || fpConflict ? 'duplicate' : 'new',
+        label: [record.company, record.role].filter(Boolean).join(' · ') || `#${record.index + 1}`,
+        targetId: record.id,
+        issues,
+      };
+    });
+
+    return {
+      total: records.length,
+      importable: records.filter((r) => r.status === 'new').length,
+      invalid: records.filter((r) => r.status === 'invalid').length,
+      duplicates: records.filter((r) => r.status === 'duplicate').length,
+      records,
+      issues: parsed.issues,
+    };
+  }
+
+  /** Import applications from JSON. All records validate first and writes
+   *  happen in one Dexie transaction. 'skip' leaves existing entries alone;
+   *  'copy' imports a duplicate under a fresh id. Never overwrites. */
+  async importApplicationsJson(jsonStr: string, strategy: ImportConflictStrategy = 'skip'): Promise<ImportReport> {
+    const parsed = parseApplicationTransfer(jsonStr);
+    const existing = await this.listApplications();
+    const existingIds = new Set(existing.map((a) => a.id));
+    const existingFingerprints = new Set(existing.map(applicationFingerprint));
+    const now = new Date().toISOString();
+    const prepared: JobApplicationRecord[] = [];
+    const records: ImportReport['records'] = [];
+
+    for (const record of parsed.records) {
+      const issues = [...record.issues];
+      if (!isApplicationRecordImportable(record)) {
+        records.push({
+          index: record.index, status: 'invalid', outcome: 'invalid',
+          label: [record.company, record.role].filter(Boolean).join(' · ') || `#${record.index + 1}`, issues,
+        });
+        continue;
+      }
+      const idConflict = !!record.id && existingIds.has(record.id);
+      const fpConflict = existingFingerprints.has(record.fingerprint);
+      if ((idConflict || fpConflict) && strategy === 'skip') {
+        records.push({
+          index: record.index, status: 'duplicate', outcome: 'skipped',
+          label: [record.company, record.role].filter(Boolean).join(' · '), targetId: record.id, issues,
+        });
+        continue;
+      }
+      const targetId = idConflict || !record.id ? crypto.randomUUID() : record.id;
+      existingIds.add(targetId);
+      existingFingerprints.add(record.fingerprint);
+      const fields = { ...record } as Partial<typeof record>;
+      delete fields.index;
+      delete fields.issues;
+      delete fields.fingerprint;
+      delete fields.id;
+      delete fields.createdAt;
+      delete fields.updatedAt;
+      prepared.push({
+        ...(fields as Omit<JobApplicationRecord, 'id' | 'createdAt' | 'updatedAt'>),
+        id: targetId,
+        createdAt: record.createdAt ?? now,
+        updatedAt: record.updatedAt ?? now,
+      });
+      records.push({
+        index: record.index,
+        status: idConflict || fpConflict ? 'duplicate' : 'new',
+        outcome: 'imported',
+        label: [record.company, record.role].filter(Boolean).join(' · '),
+        targetId,
+        issues,
+      });
+    }
+
+    if (prepared.length) {
+      const key = this.requireVaultKey();
+      const encrypted = await Promise.all(
+        prepared.map(async (record) => {
+          const { encryptedBlob, iv } = await encryptString(key, JSON.stringify(record));
+          return { id: record.id, payload: encryptedBlob, iv };
+        }),
+      );
+      await this.db.transaction('rw', this.db.applications, async () => {
+        for (const row of encrypted) await this.db.applications.put(row);
+      });
+    }
+
+    return {
+      imported: records.filter((r) => r.outcome === 'imported').length,
+      skipped: records.filter((r) => r.outcome === 'skipped').length,
+      invalid: records.filter((r) => r.outcome === 'invalid').length,
+      duplicates: records.filter((r) => r.status === 'duplicate').length,
+      records,
+    };
+  }
+
+  /** Restore decrypted backup payloads atomically.
+   *
+   *  Existing records are never overwritten: a profile keeps its original id
+   *  only when that id is free, otherwise it is restored under a fresh id and
+   *  application profile references are remapped to the restored copy. The
+   *  caller must have decrypted and validated the whole backup first; this
+   *  method encrypts everything before a single transaction writes both
+   *  stores, so a failure cannot leave a half-restored vault.
+   */
+  async restoreBackupData(
+    incomingProfiles: Array<{
+      id?: string;
+      label: string;
+      schemaVersion?: number;
+      sessionVersion?: number;
+      createdAt?: string;
+      updatedAt?: string;
+      data: ProfileData;
+    }>,
+    incomingApplications: JobApplicationRecord[],
+  ): Promise<{ profiles: number; applications: number }> {
+    const key = this.requireVaultKey();
+    const now = new Date().toISOString();
+    const existingProfileIds = new Set<string>(
+      (await this.db.profiles.toCollection().primaryKeys()) as string[],
+    );
+    const existingApplicationIds = new Set<string>(
+      (await this.db.applications.toCollection().primaryKeys()) as string[],
+    );
+
+    const profileIdMap = new Map<string, string>();
+    const preparedProfiles: ProfileRecord[] = [];
+    for (const profile of incomingProfiles) {
+      let targetId = profile.id && !existingProfileIds.has(profile.id) ? profile.id : crypto.randomUUID();
+      while (existingProfileIds.has(targetId)) targetId = crypto.randomUUID();
+      existingProfileIds.add(targetId);
+      if (profile.id && !profileIdMap.has(profile.id)) profileIdMap.set(profile.id, targetId);
+      preparedProfiles.push({
+        id: targetId,
+        label: profile.label,
+        sessionVersion: profile.sessionVersion ?? 1,
+        schemaVersion: profile.schemaVersion ?? 1,
+        createdAt: profile.createdAt ?? now,
+        updatedAt: profile.updatedAt ?? now,
+        data: profile.data,
+      });
+    }
+
+    const preparedApplications: JobApplicationRecord[] = [];
+    for (const application of incomingApplications) {
+      let targetId = existingApplicationIds.has(application.id) ? crypto.randomUUID() : application.id;
+      while (existingApplicationIds.has(targetId)) targetId = crypto.randomUUID();
+      existingApplicationIds.add(targetId);
+      preparedApplications.push({
+        ...application,
+        id: targetId,
+        profileId: application.profileId
+          ? profileIdMap.get(application.profileId) ?? application.profileId
+          : undefined,
+        updatedAt: now,
+      });
+    }
+
+    // Encrypt before opening the transaction (WebCrypto is async and must not
+    // run inside a Dexie transaction).
+    const encryptedProfiles = await Promise.all(
+      preparedProfiles.map(async (profile) => ({
+        ...profile,
+        data: await encryptProfileData(key, profile.data),
+      })),
+    );
+    const encryptedApplications = await Promise.all(
+      preparedApplications.map(async (application) => {
+        const { encryptedBlob, iv } = await encryptString(key, JSON.stringify(application));
+        return { id: application.id, payload: encryptedBlob, iv };
+      }),
+    );
+
+    await this.db.transaction('rw', this.db.profiles, this.db.applications, async () => {
+      for (const profile of encryptedProfiles) await this.db.profiles.put(profile);
+      for (const application of encryptedApplications) await this.db.applications.put(application);
+    });
+
+    return { profiles: preparedProfiles.length, applications: preparedApplications.length };
   }
 
   /** Rotate the vault key by re-deriving from the same passphrase
@@ -920,6 +1340,14 @@ export class ProfilesRepository {
         updatedAt: now,
         data: encryptedData,
       });
+    }
+
+    // 2b. Re-encrypt tracker records with the new key too (still readable
+    //     with the old in-memory key at this point).
+    const allApplications = await this.listApplications();
+    for (const application of allApplications) {
+      const { encryptedBlob, iv } = await encryptString(newKey, JSON.stringify(application));
+      await this.db.applications.put({ id: application.id, payload: encryptedBlob, iv });
     }
 
     // 3. Increment key version in metadata — preserve all existing metadata

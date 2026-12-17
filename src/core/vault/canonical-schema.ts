@@ -152,6 +152,91 @@ export interface DocumentRecord {
   salt: string;
 }
 
+/* ==========================================================================
+ * Job application tracker (PRD FR-017: optional, user-controlled history)
+ *
+ * Application records contain PII (company, contact, notes) and are therefore
+ * encrypted at rest with the vault key, exactly like profile data. Only the
+ * opaque record id and the AES-GCM ciphertext are persisted.
+ * ========================================================================== */
+
+/** Lifecycle of a tracked job application.
+ *  `saved` is the legacy v1 status (kept readable forever); new records use
+ *  `interested` instead. Unknown future statuses are rejected on import. */
+export type ApplicationStatus =
+  | 'interested'
+  | 'preparing'
+  | 'applied'
+  | 'assessment'
+  | 'interview'
+  | 'offer'
+  | 'rejected'
+  | 'withdrawn'
+  | 'saved';
+
+/** Display order used by filters, forms and status summaries. */
+export const APPLICATION_STATUSES: ApplicationStatus[] = [
+  'interested', 'preparing', 'applied', 'assessment', 'interview',
+  'offer', 'rejected', 'withdrawn', 'saved',
+];
+
+/** A single tracked job application (plaintext shape, encrypted at rest). */
+export interface JobApplicationRecord {
+  /** Opaque record id (crypto.randomUUID) */
+  id: string;
+  /** Optional link to the profile that was used to apply */
+  profileId?: string;
+  /** Company / employer name */
+  company: string;
+  /** Job title / position */
+  role: string;
+  /** Where the job is located */
+  location?: string;
+  /** Full-time, part-time, internship, … (free text, suggested options in UI) */
+  employmentType?: string;
+  /** Department / category advertised by the employer */
+  department?: string;
+  /** Portal or site the job was found on (e.g. BDJobs, LinkedIn) */
+  source?: string;
+  /** Portal used to submit the application (e.g. Teletalk) */
+  appliedThrough?: string;
+  /** Link to the posting or application form */
+  url?: string;
+  status: ApplicationStatus;
+  /** Date the application was submitted (ISO date or datetime) */
+  appliedAt?: string;
+  /** Application deadline (ISO date or datetime) */
+  deadline?: string;
+  /** Interview date/time (ISO date or datetime) */
+  interviewAt?: string;
+  /** Next follow-up date (ISO date or datetime) */
+  followUpAt?: string;
+  /** Offered / advertised salary */
+  salary?: string;
+  /** Legacy free-form contact (v1 records); new records use the fields below */
+  contact?: string;
+  /** Contact person at the employer */
+  contactPerson?: string;
+  /** Contact email */
+  contactEmail?: string;
+  /** Contact phone */
+  contactPhone?: string;
+  /** Free-form notes */
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Portable JSON envelope produced by the tracker export.
+ *  v1 was `{schemaVersion:1, exportedAt, applications}`; v2 adds `app`/`kind`. */
+export interface ApplicationExportEnvelope {
+  app?: 'AbedonFill';
+  kind?: 'applications';
+  schemaVersion: number;
+  exportedAt: string;
+  applications: JobApplicationRecord[];
+}
+
 /** Encryption metadata stored alongside each record.
  *  Kept separately from the encrypted blob so the DB can query without decryption. */
 export interface EncryptionMetadata {

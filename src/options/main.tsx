@@ -22,13 +22,29 @@ import {
   disableProtection,
   startActivityTracking,
   onVaultLockBroadcast,
+  listApplications,
+  createApplication,
+  updateApplication,
+  deleteApplication,
+  exportApplicationsJson,
+  previewApplicationImport,
+  importApplicationsJson,
+  exportProfilesJson,
+  previewProfileImport,
+  importProfilesJson,
   type ProfileSummary,
   type SupportedSite,
   type SecuritySettings,
+  type JobApplicationRecord,
+  type ImportConflictStrategy,
+  type ImportPreview,
+  type ImportReport,
 } from '@/shared/autofill-client';
 import { initializeLanguage, setLanguage, translate, translatef, useLanguage, type Language } from '@/localization/i18n';
+import { APPLICATION_STATUSES } from '@/core/vault/canonical-schema';
+import { isSafeHttpUrl, safeFileSlug, MAX_TRANSFER_JSON_BYTES } from '@/core/transfer/common';
 
-type Page = 'overview' | 'profiles' | 'documents' | 'security' | 'backup' | 'autofill' | 'language' | 'privacy';
+type Page = 'overview' | 'profiles' | 'applications' | 'documents' | 'security' | 'backup' | 'autofill' | 'language' | 'privacy';
 
 /* ---------- small icon set (inline SVG, currentColor) ---------- */
 const Icon = ({ path, className = 'icon' }: { path: React.ReactNode; className?: string }) => (
@@ -57,6 +73,8 @@ const I = {
   x: (<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>),
   menu: (<><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></>),
   panel: (<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></>),
+  briefcase: (<><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /></>),
+  link: (<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
   eye: (<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>),
   eyeOff: (<><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a2.13 2.13 0 0 1 1.72-1.1" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><path d="M1 1l22 22" /></>),
 };
@@ -207,6 +225,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ open, title, message, con
 const NAV: { id: Page; labelKey: string; icon: React.ReactNode }[] = [
   { id: 'overview', labelKey: 'opt.navOverview', icon: I.grid },
   { id: 'profiles', labelKey: 'opt.navProfiles', icon: I.user },
+  { id: 'applications', labelKey: 'opt.navApplications', icon: I.briefcase },
   { id: 'documents', labelKey: 'opt.navDocuments', icon: I.file },
   { id: 'security', labelKey: 'opt.navSecurity', icon: I.shield },
   { id: 'backup', labelKey: 'opt.navBackup', icon: I.archive },
@@ -229,6 +248,35 @@ interface ExpForm { title: string; company: string; from: string; to: string; re
 const emptyExp = (): ExpForm => ({ title: '', company: '', from: '', to: '', responsibilities: '', reference: '' });
 interface AddrForm { careOf: string; line1: string; division: string; district: string; upazila: string; post: string; postcode: string }
 const emptyAddr = (): AddrForm => ({ careOf: '', line1: '', division: '', district: '', upazila: '', post: '', postcode: '' });
+
+/* ---------- job application tracker form model ---------- */
+interface AppForm {
+  company: string; role: string; location: string; employmentType: string;
+  department: string; source: string; appliedThrough: string; url: string;
+  status: string; appliedAt: string; deadline: string; interviewAt: string;
+  followUpAt: string; salary: string; contact: string; contactPerson: string;
+  contactEmail: string; contactPhone: string; notes: string; profileId: string;
+}
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const dateOnly = (v?: string) => (v ? String(v).slice(0, 10) : '');
+const emptyAppForm = (): AppForm => ({
+  company: '', role: '', location: '', employmentType: '', department: '',
+  source: '', appliedThrough: '', url: '', status: 'interested', appliedAt: '',
+  deadline: '', interviewAt: '', followUpAt: '', salary: '', contact: '',
+  contactPerson: '', contactEmail: '', contactPhone: '', notes: '', profileId: '',
+});
+const appToForm = (a: JobApplicationRecord): AppForm => ({
+  company: a.company || '', role: a.role || '', location: a.location || '',
+  employmentType: a.employmentType || '', department: a.department || '',
+  source: a.source || '', appliedThrough: a.appliedThrough || '', url: a.url || '',
+  status: a.status || 'interested', appliedAt: dateOnly(a.appliedAt),
+  deadline: dateOnly(a.deadline), interviewAt: dateOnly(a.interviewAt),
+  followUpAt: dateOnly(a.followUpAt), salary: a.salary || '', contact: a.contact || '',
+  contactPerson: a.contactPerson || '', contactEmail: a.contactEmail || '',
+  contactPhone: a.contactPhone || '', notes: a.notes || '', profileId: a.profileId || '',
+});
+const appStatusKey = (s: string) => `app.status.${APPLICATION_STATUSES.includes(s as any) ? s : 'saved'}`;
+const EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Internship', 'Temporary', 'Freelance'];
 
 interface ProfileForm {
   label: string; fullName: string; nameBn: string; nameEn: string;
@@ -376,8 +424,12 @@ function formToProfileData(f: ProfileForm) {
 /* ---------- small form helpers ---------- */
 const Field: React.FC<{ label: string; hint?: string; full?: boolean; children: React.ReactNode }> = ({ label, hint, full, children }) => (
   <div className={`field${full ? ' field--full' : ''}`}>
-    <label>{label}</label>
-    {children}
+    {/* The control lives inside the label so it stays programmatically and
+        click-associated even without a generated id. */}
+    <label>
+      <span className="field__label-text">{label}</span>
+      {children}
+    </label>
     {hint && <span className="field-hint">{hint}</span>}
   </div>
 );
@@ -385,6 +437,8 @@ const Field: React.FC<{ label: string; hint?: string; full?: boolean; children: 
 const TextField = (props: {
   label: string; value: string; onChange: (v: string) => void;
   type?: string; hint?: string; full?: boolean; placeholder?: string;
+  autoComplete?: string; inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  maxLength?: number;
 }) => (
   <Field label={props.label} hint={props.hint} full={props.full}>
     <input
@@ -392,6 +446,9 @@ const TextField = (props: {
       type={props.type || 'text'}
       value={props.value}
       placeholder={props.placeholder}
+      autoComplete={props.autoComplete}
+      inputMode={props.inputMode}
+      maxLength={props.maxLength}
       onChange={(e) => props.onChange(e.target.value)}
     />
   </Field>
@@ -427,6 +484,8 @@ const OPTION_LABELS: Record<string, string> = {
   Single: 'pr.maritalSingle', Married: 'pr.maritalMarried',
   Division: 'pr.addrDivision', Yes: 'pr.yes', No: 'pr.no',
   NID: 'pr.nidTypeNid', 'Online NID Application Slip': 'pr.nidTypeSlip', 'Not Available': 'pr.nidTypeNone',
+  'Full-time': 'app.empFullTime', 'Part-time': 'app.empPartTime', Contract: 'app.empContract',
+  Internship: 'app.empInternship', Temporary: 'app.empTemporary', Freelance: 'app.empFreelance',
 };
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -440,6 +499,161 @@ const readFileBase64 = (f: File) =>
     r.onerror = () => reject(new Error('Could not read the selected file'));
     r.readAsDataURL(f);
   });
+
+/* ---------- JSON transfer helpers ---------- */
+
+const downloadJsonFile = (filename: string, json: string) => {
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+const issueText = (issue: { code: string; detail?: string }): string => {
+  const key = `transfer.issue.${issue.code}`;
+  const translated = translate(key);
+  return translated === key ? issue.detail || issue.code : translated;
+};
+
+const importStatusClass = (status: string) =>
+  status === 'new' ? 'tag tag--ok' : status === 'duplicate' ? 'tag tag--warn' : 'tag tag--danger';
+
+interface ImportPanelProps {
+  title: string;
+  description: string;
+  warning: string;
+  fileName: string;
+  text: string;
+  preview: ImportPreview | null;
+  report: ImportReport | null;
+  strategy: ImportConflictStrategy;
+  busy: boolean;
+  onFile: (file: File | undefined) => void;
+  onText: (text: string) => void;
+  onValidate: () => void;
+  onStrategy: (strategy: ImportConflictStrategy) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+/** Inline import workflow shared by profiles and the tracker:
+ *  choose file → validate → preview/duplicates → explicit confirm → report. */
+const ImportPanel: React.FC<ImportPanelProps> = (props) => {
+  const { preview, report } = props;
+  const importable = preview ? preview.importable + (props.strategy === 'copy' ? preview.duplicates : 0) : 0;
+  return (
+    <section className="import-panel" aria-label={props.title}>
+      <div className="import-panel__head">
+        <div>
+          <h2 className="card-title" style={{ margin: 0 }}>{props.title}</h2>
+          <p className="card-sub" style={{ margin: '3px 0 0' }}>{props.description}</p>
+        </div>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={props.onClose}>{translate('common.cancel')}</button>
+      </div>
+
+      <div className="notice notice--security" role="note">
+        <span className="notice__icon" aria-hidden="true"><Icon path={I.shield} /></span>
+        <div className="notice__body">
+          <p className="notice__title">{translate('transfer.securityNoticeTitle')}</p>
+          <p className="notice__text">{props.warning}</p>
+        </div>
+      </div>
+
+      <div className="form-grid">
+        <Field label={translate('transfer.fileLabel')} hint={props.fileName || undefined}>
+          <input
+            className="input"
+            type="file"
+            accept="application/json,.json"
+            onChange={(e) => props.onFile(e.target.files?.[0])}
+          />
+        </Field>
+      </div>
+
+      <Field label={translate('transfer.pasteLabel')} full>
+        <textarea
+          className="textarea"
+          rows={7}
+          value={props.text}
+          onChange={(e) => props.onText(e.target.value)}
+          placeholder={translate('transfer.pastePh')}
+          spellCheck={false}
+          style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
+        />
+      </Field>
+
+      <div className="btn-row">
+        <button
+          type="button"
+          className="btn btn--secondary"
+          onClick={props.onValidate}
+          disabled={props.busy || !props.text.trim()}
+        >
+          {props.busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.search} className="icon--sm" />}
+          {translate('transfer.validate')}
+        </button>
+      </div>
+
+      {preview && (
+        <div className="import-preview">
+          <p className="hint" style={{ margin: 0 }}>
+            {translatef('transfer.previewSummary', String(preview.total), String(preview.importable), String(preview.duplicates), String(preview.invalid))}
+          </p>
+          {preview.issues.length > 0 && (
+            <ul className="issue-list">
+              {preview.issues.map((issue, i) => <li key={i}>{issueText(issue)}</li>)}
+            </ul>
+          )}
+          <div className="import-preview__list" role="list">
+            {preview.records.map((record) => (
+              <div className="import-row" role="listitem" key={record.index}>
+                <span className={importStatusClass(record.status)}>{translate(`transfer.status.${record.status}`)}</span>
+                <span className="import-row__label">{record.label}</span>
+                {record.issues.length > 0 && (
+                  <span className="import-row__issues">{record.issues.map((issue) => issueText(issue)).join(' · ')}</span>
+                )}
+              </div>
+            ))}
+          </div>
+          {preview.duplicates > 0 && (
+            <Field label={translate('transfer.strategyLabel')} hint={translate('transfer.strategyHint')}>
+              <select className="select" value={props.strategy} onChange={(e) => props.onStrategy(e.target.value as ImportConflictStrategy)}>
+                <option value="skip">{translate('transfer.strategySkip')}</option>
+                <option value="copy">{translate('transfer.strategyCopy')}</option>
+              </select>
+            </Field>
+          )}
+          <div className="btn-row">
+            <button type="button" className="btn btn--primary" onClick={props.onConfirm} disabled={props.busy || importable === 0}>
+              {props.busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.upload} className="icon--sm" />}
+              {translatef('transfer.importBtn', String(importable))}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {report && (
+        <div className="import-report" role="status" aria-live="polite">
+          <p className="banner banner--success" style={{ margin: 0 }}>
+            <Icon path={I.check} className="icon--sm" />
+            <span>{translatef('transfer.reportSummary', String(report.imported), String(report.skipped), String(report.invalid))}</span>
+          </p>
+          <ul className="issue-list">
+            {report.records.filter((r) => r.outcome !== 'imported' || r.issues.length > 0).slice(0, 30).map((r) => (
+              <li key={r.index}>
+                <strong>{r.label}</strong> — {translate(`transfer.outcome.${r.outcome}`)}
+                {r.issues.length > 0 ? ` · ${r.issues.map((issue) => issueText(issue)).join(' · ')}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+};
 
 /* ============================== App ============================== */
 const Options: React.FC = () => {
@@ -491,6 +705,42 @@ const Options: React.FC = () => {
   const [docType, setDocType] = React.useState('CERTIFICATE');
   const [docFile, setDocFile] = React.useState<File | null>(null);
   const [docList, setDocList] = React.useState<any[]>([]);
+
+  // Job application tracker
+  const [apps, setApps] = React.useState<JobApplicationRecord[]>([]);
+  const [appQuery, setAppQuery] = React.useState('');
+  const [appFilter, setAppFilter] = React.useState('all');
+  const [appSort, setAppSort] = React.useState('updated-desc');
+  const [appEditorOpen, setAppEditorOpen] = React.useState(false);
+  const [appEditingId, setAppEditingId] = React.useState<string | null>(null);
+  const [appForm, setAppForm] = React.useState<AppForm>(emptyAppForm());
+  const [appSnapshot, setAppSnapshot] = React.useState(JSON.stringify(emptyAppForm()));
+  const [appDiscardOpen, setAppDiscardOpen] = React.useState(false);
+  const pendingAppActionRef = React.useRef<(() => void) | null>(null);
+  const appEditorRef = React.useRef<HTMLDivElement>(null);
+  const [appSaving, setAppSaving] = React.useState(false);
+  const [appDeleteTarget, setAppDeleteTarget] = React.useState<JobApplicationRecord | null>(null);
+  const [appDetailTarget, setAppDetailTarget] = React.useState<JobApplicationRecord | null>(null);
+  const [appImportOpen, setAppImportOpen] = React.useState(false);
+  const [appImportName, setAppImportName] = React.useState('');
+  const [appImportText, setAppImportText] = React.useState('');
+  const [appImportPreview, setAppImportPreview] = React.useState<ImportPreview | null>(null);
+  const [appImportStrategy, setAppImportStrategy] = React.useState<ImportConflictStrategy>('skip');
+  const [appImportBusy, setAppImportBusy] = React.useState(false);
+  const [appImportReport, setAppImportReport] = React.useState<ImportReport | null>(null);
+
+  // Profile JSON import/export
+  const [profileImportOpen, setProfileImportOpen] = React.useState(false);
+  const [profileImportName, setProfileImportName] = React.useState('');
+  const [profileImportText, setProfileImportText] = React.useState('');
+  const [profileImportPreview, setProfileImportPreview] = React.useState<ImportPreview | null>(null);
+  const [profileImportStrategy, setProfileImportStrategy] = React.useState<ImportConflictStrategy>('skip');
+  const [profileImportBusy, setProfileImportBusy] = React.useState(false);
+  const [profileImportReport, setProfileImportReport] = React.useState<ImportReport | null>(null);
+
+  // Shared plaintext-export confirmation (profiles or tracker)
+  const [exportRequest, setExportRequest] = React.useState<{ kind: 'profiles' | 'applications'; id?: string; label: string } | null>(null);
+  const [exporting, setExporting] = React.useState(false);
   
   const refreshProfiles = React.useCallback(async () => {
     setProfiles(await listProfileSummaries());
@@ -506,6 +756,14 @@ const Options: React.FC = () => {
     setDocList(profile?.data?.documents || []);
   }, []);
 
+  const refreshApps = React.useCallback(async () => {
+    try {
+      setApps(await listApplications());
+    } catch {
+      setApps([]);
+    }
+  }, []);
+
   // Auto-lock activity tracking + live lock-state sync from the service worker.
   React.useEffect(() => {
     const stopTracking = startActivityTracking();
@@ -519,6 +777,7 @@ const Options: React.FC = () => {
         setLockReason(reason);
         setProfiles([]);
         setShares(null);
+        setApps([]);
       }
     });
     return () => {
@@ -571,6 +830,18 @@ const Options: React.FC = () => {
     if (docProfileId) void refreshDocs(docProfileId);
   }, [docProfileId, refreshDocs]);
 
+  React.useEffect(() => {
+    if (page === 'applications' && unlocked) void refreshApps();
+  }, [page, unlocked, refreshApps]);
+
+  // Bring the inline tracker editor into view when it opens (it sits above the
+  // table, so editing a row further down should not leave the form off-screen).
+  React.useEffect(() => {
+    if (appEditorOpen) {
+      appEditorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [appEditorOpen, appEditingId]);
+
   const go = (p: Page) => {
     setNavOpen(false); // collapse the mobile menu after navigating
     setPage(p);
@@ -606,6 +877,7 @@ const Options: React.FC = () => {
     setProfiles([]);
     setShares(null);
     setDocList([]);
+    setApps([]);
   };
 
   const editorIsDirty = () => JSON.stringify(form) !== editorSnapshot;
@@ -878,8 +1150,9 @@ const Options: React.FC = () => {
   const handleExport = async () => {
     setError('');
     setStatus('');
+    if (!backupPassphrase) { setError(translate('bak.errPassRequired')); return; }
     try {
-      const json = await exportBackupJson(backupPassphrase || undefined);
+      const json = await exportBackupJson(backupPassphrase);
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -898,6 +1171,7 @@ const Options: React.FC = () => {
     setStatus('');
     if (!file) return;
     if (!backupPassphrase) { setError(translate('bak.errNoPass')); return; }
+    if (file.size > 32 * 1024 * 1024) { setError(translate('bak.errTooLarge')); return; }
     try {
       const manifest = JSON.parse(await file.text());
       setPendingRestore({ fileName: file.name, manifest });
@@ -913,12 +1187,256 @@ const Options: React.FC = () => {
     try {
       const restored = await restoreBackup(pendingRestore.manifest, backupPassphrase);
       setPendingRestore(null);
-      setStatus(translatef('bak.statusRestored', String(restored)));
+      setStatus(
+        restored.applications > 0
+          ? translatef('bak.statusRestoredBoth', String(restored.profiles), String(restored.applications))
+          : translatef('bak.statusRestored', String(restored.profiles)),
+      );
       await refreshProfiles();
+      await refreshApps();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setRestoring(false);
+    }
+  };
+
+  /* ---------- JSON export (shared by profiles and tracker) ---------- */
+  const requestExport = (kind: 'profiles' | 'applications', label: string, id?: string) => {
+    setError('');
+    setStatus('');
+    setExportRequest({ kind, label, id });
+  };
+
+  const handleExportConfirmed = async () => {
+    if (!exportRequest || exporting) return;
+    setExporting(true);
+    setError('');
+    try {
+      const json = exportRequest.kind === 'profiles'
+        ? await exportProfilesJson(exportRequest.id)
+        : await exportApplicationsJson(exportRequest.id);
+      const filename = exportRequest.id
+        ? `abedonfill-${exportRequest.kind === 'profiles' ? 'profile' : 'application'}-${safeFileSlug(exportRequest.label)}-${todayIso()}.json`
+        : `abedonfill-${exportRequest.kind}-${todayIso()}.json`;
+      downloadJsonFile(filename, json);
+      setExportRequest(null);
+      setStatus(translatef('transfer.exportDone', filename));
+    } catch (e) {
+      // Close the confirmation dialog so the error banner is visible.
+      setExportRequest(null);
+      setError(translatef('transfer.errExportFailed', (e as Error).message));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /* ---------- profile JSON import ---------- */
+  const resetProfileImport = () => {
+    setProfileImportName('');
+    setProfileImportText('');
+    setProfileImportPreview(null);
+    setProfileImportReport(null);
+    setProfileImportStrategy('skip');
+  };
+
+  const toggleProfileImport = () => {
+    if (profileImportOpen) resetProfileImport();
+    setProfileImportOpen((v) => !v);
+  };
+
+  const handleProfileImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setProfileImportPreview(null);
+    setProfileImportReport(null);
+    if (file.size > MAX_TRANSFER_JSON_BYTES) { setError(translate('transfer.issue.too-large')); return; }
+    try {
+      setProfileImportName(file.name);
+      setProfileImportText(await file.text());
+    } catch {
+      setError(translate('transfer.readError'));
+    }
+  };
+
+  const validateProfileImport = async () => {
+    if (profileImportBusy || !profileImportText.trim()) return;
+    setError('');
+    setProfileImportBusy(true);
+    try {
+      setProfileImportPreview(await previewProfileImport(profileImportText));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileImportBusy(false);
+    }
+  };
+
+  const confirmProfileImport = async () => {
+    if (profileImportBusy) return;
+    setError('');
+    setProfileImportBusy(true);
+    try {
+      const report = await importProfilesJson(profileImportText, profileImportStrategy);
+      setProfileImportReport(report);
+      setProfileImportPreview(null);
+      await refreshProfiles();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileImportBusy(false);
+    }
+  };
+
+  /* ---------- job application tracker handlers ---------- */
+  const setAppF = (key: keyof AppForm, value: string) =>
+    setAppForm((f) => ({ ...f, [key]: value }));
+
+  const appIsDirty = () => JSON.stringify(appForm) !== appSnapshot;
+
+  /** Leave the editor without asking (used after save/delete). */
+  const resetAppEditor = () => {
+    const blank = emptyAppForm();
+    setAppEditingId(null);
+    setAppForm(blank);
+    setAppSnapshot(JSON.stringify(blank));
+    setAppEditorOpen(false);
+    setError('');
+  };
+
+  /** Open the inline editor with a fresh snapshot (no confirmation needed). */
+  const openAppEditor = (next: AppForm, id: string | null) => {
+    setAppEditingId(id);
+    setAppForm(next);
+    setAppSnapshot(JSON.stringify(next));
+    setAppEditorOpen(true);
+    setError('');
+    setStatus('');
+  };
+
+  /** Run a form-replacing action, asking first when there are unsaved edits. */
+  const guardAppDirty = (action: () => void) => {
+    if (appIsDirty()) {
+      pendingAppActionRef.current = action;
+      setAppDiscardOpen(true);
+    } else {
+      action();
+    }
+  };
+
+  const startNewApp = () => guardAppDirty(() => openAppEditor(emptyAppForm(), null));
+
+  const startEditApp = (a: JobApplicationRecord) => guardAppDirty(() => openAppEditor(appToForm(a), a.id));
+
+  const closeAppEditor = () => {
+    if (appSaving) return;
+    guardAppDirty(resetAppEditor);
+  };
+
+  const handleSaveApp = async () => {
+    if (appSaving) return;
+    setError('');
+    setStatus('');
+    if (!appForm.company.trim() && !appForm.role.trim()) { setError(translate('app.errRequired')); return; }
+    const wasEditing = !!appEditingId;
+    setAppSaving(true);
+    try {
+      const record: Partial<JobApplicationRecord> = {
+        company: appForm.company, role: appForm.role, location: appForm.location,
+        employmentType: appForm.employmentType, department: appForm.department,
+        source: appForm.source, appliedThrough: appForm.appliedThrough, url: appForm.url,
+        status: appForm.status as JobApplicationRecord['status'],
+        appliedAt: appForm.appliedAt, deadline: appForm.deadline, interviewAt: appForm.interviewAt,
+        followUpAt: appForm.followUpAt, salary: appForm.salary, contact: appForm.contact,
+        contactPerson: appForm.contactPerson, contactEmail: appForm.contactEmail,
+        contactPhone: appForm.contactPhone, notes: appForm.notes,
+        profileId: appForm.profileId || undefined,
+      };
+      const saved = wasEditing
+        ? await updateApplication(appEditingId!, record)
+        : await createApplication(record);
+      const savedForm = appToForm(saved);
+      setAppEditingId(saved.id);
+      setAppForm(savedForm);
+      setAppSnapshot(JSON.stringify(savedForm));
+      setStatus(translate(wasEditing ? 'app.statusUpdated' : 'app.statusCreated'));
+      await refreshApps();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAppSaving(false);
+    }
+  };
+
+  const handleDeleteApp = async () => {
+    if (!appDeleteTarget) return;
+    const deletingId = appDeleteTarget.id;
+    setError('');
+    try {
+      await deleteApplication(deletingId);
+      if (appDetailTarget?.id === deletingId) setAppDetailTarget(null);
+      if (appEditingId === deletingId) resetAppEditor();
+      setAppDeleteTarget(null);
+      setStatus(translate('app.statusDeleted'));
+      await refreshApps();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const resetAppImport = () => {
+    setAppImportName('');
+    setAppImportText('');
+    setAppImportPreview(null);
+    setAppImportReport(null);
+    setAppImportStrategy('skip');
+  };
+
+  const toggleAppImport = () => {
+    if (appImportOpen) resetAppImport();
+    setAppImportOpen((v) => !v);
+  };
+
+  const handleAppImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setAppImportPreview(null);
+    setAppImportReport(null);
+    if (file.size > MAX_TRANSFER_JSON_BYTES) { setError(translate('transfer.issue.too-large')); return; }
+    try {
+      setAppImportName(file.name);
+      setAppImportText(await file.text());
+    } catch {
+      setError(translate('transfer.readError'));
+    }
+  };
+
+  const validateAppImport = async () => {
+    if (appImportBusy || !appImportText.trim()) return;
+    setError('');
+    setAppImportBusy(true);
+    try {
+      setAppImportPreview(await previewApplicationImport(appImportText));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAppImportBusy(false);
+    }
+  };
+
+  const confirmAppImport = async () => {
+    if (appImportBusy) return;
+    setError('');
+    setAppImportBusy(true);
+    try {
+      const report = await importApplicationsJson(appImportText, appImportStrategy);
+      setAppImportReport(report);
+      setAppImportPreview(null);
+      await refreshApps();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAppImportBusy(false);
     }
   };
 
@@ -984,9 +1502,9 @@ const Options: React.FC = () => {
       <TextField label={translatef('pr.addrCareOf', prefix)} value={form[which].careOf} onChange={(v) => setAddr(which, 'careOf', v)} placeholder={translate('pr.addrCareOfPh')} />
       <TextField label={translatef('pr.addrLine', prefix)} value={form[which].line1} onChange={(v) => setAddr(which, 'line1', v)} placeholder={translate('pr.addrLinePh')} full />
       <TextField label={translate('pr.addrDivision')} value={form[which].division} onChange={(v) => setAddr(which, 'division', v)} placeholder={translate('pr.addrDivisionPh')} />
-      <TextField label={translate('pr.addrDistrict')} value={form[which].district} onChange={(v) => setAddr(which, 'district', v)} />
-      <TextField label={translate('pr.addrUpazila')} value={form[which].upazila} onChange={(v) => setAddr(which, 'upazila', v)} />
-      <TextField label={translate('pr.addrPost')} value={form[which].post} onChange={(v) => setAddr(which, 'post', v)} />
+      <TextField label={translate('pr.addrDistrict')} value={form[which].district} onChange={(v) => setAddr(which, 'district', v)} placeholder={translate('pr.addrDistrictPh')} />
+      <TextField label={translate('pr.addrUpazila')} value={form[which].upazila} onChange={(v) => setAddr(which, 'upazila', v)} placeholder={translate('pr.addrUpazilaPh')} />
+      <TextField label={translate('pr.addrPost')} value={form[which].post} onChange={(v) => setAddr(which, 'post', v)} placeholder={translate('pr.addrPostPh')} />
       <TextField label={translate('pr.addrPostcode')} value={form[which].postcode} onChange={(v) => setAddr(which, 'postcode', v)} placeholder={translate('pr.addrPostcodePh')} />
     </>
   );
@@ -999,15 +1517,15 @@ const Options: React.FC = () => {
         <TextField label={translate('pr.eduExam')} value={e.exam} onChange={set('exam')} placeholder={kind === 'school' ? translate('pr.eduExamSchoolPh') : translate('pr.eduExamVarsityPh')} />
         {kind === 'school' ? (
           <>
-            <TextField label={translate('pr.eduRoll')} value={e.roll} onChange={set('roll')} />
+            <TextField label={translate('pr.eduRoll')} value={e.roll} onChange={set('roll')} placeholder={translate('pr.eduRollPh')} inputMode="numeric" />
             <TextField label={translate('pr.eduGroup')} value={e.group} onChange={set('group')} placeholder={translate('pr.eduGroupPh')} />
-            <TextField label={translate('pr.eduGroupOther')} value={e.groupOther} onChange={set('groupOther')} />
-            <TextField label={translate('pr.eduBoard')} value={e.board} onChange={set('board')} placeholder={translate('pr.addrDivisionPh')} />
-            <TextField label={translate('pr.eduBoardOther')} value={e.boardOther} onChange={set('boardOther')} />
+            <TextField label={translate('pr.eduGroupOther')} value={e.groupOther} onChange={set('groupOther')} placeholder={translate('pr.eduGroupOtherPh')} />
+            <TextField label={translate('pr.eduBoard')} value={e.board} onChange={set('board')} placeholder={translate('pr.eduBoardPh')} />
+            <TextField label={translate('pr.eduBoardOther')} value={e.boardOther} onChange={set('boardOther')} placeholder={translate('pr.eduBoardOtherPh')} />
           </>
         ) : (
           <>
-            <TextField label={translate('pr.eduInstitute')} value={e.institute} onChange={set('institute')} />
+            <TextField label={translate('pr.eduInstitute')} value={e.institute} onChange={set('institute')} placeholder={translate('pr.eduInstitutePh')} />
             <TextField label={translate('pr.eduSubject')} value={e.subject} onChange={set('subject')} placeholder={translate('pr.eduSubjectPh')} />
             <TextField label={translate('pr.eduDuration')} value={e.duration} onChange={set('duration')} placeholder={translate('pr.eduDurationPh')} />
           </>
@@ -1015,7 +1533,7 @@ const Options: React.FC = () => {
         <SelectField label={translate('pr.eduResultType')} value={e.resultType} onChange={set('resultType')} options={RESULT_TYPES} />
         <TextField label={translate('pr.eduResult')} value={e.result} onChange={set('result')} placeholder={kind === 'school' ? translate('pr.eduResultSchoolPh') : translate('pr.eduResultVarsityPh')} />
         <TextField label={translate('pr.eduYear')} value={e.year} onChange={set('year')} placeholder={translate('pr.eduYearPh')} />
-        {kind === 'school' && <TextField label={translate('pr.eduRegistration')} value={e.registration} onChange={set('registration')} />}
+        {kind === 'school' && <TextField label={translate('pr.eduRegistration')} value={e.registration} onChange={set('registration')} placeholder={translate('pr.eduRegistrationPh')} />}
       </div>
     );
   };
@@ -1171,13 +1689,13 @@ const Options: React.FC = () => {
             <div className="form-grid">
               <TextField label={translate('pr.fLabel')} value={form.label} onChange={(v) => setF('label', v)} placeholder={translate('pr.fLabelPh')} hint={translate('pr.fLabelHint')} />
               <TextField label={translate('pr.fFullName')} value={form.fullName} onChange={(v) => setF('fullName', v)} placeholder={translate('pr.fFullNamePh')} />
-              <TextField label={translate('pr.fNameBn')} value={form.nameBn} onChange={(v) => setF('nameBn', v)} />
-              <TextField label={translate('pr.fNameEn')} value={form.nameEn} onChange={(v) => setF('nameEn', v)} />
-              <TextField label={translate('pr.fFather')} value={form.fatherName} onChange={(v) => setF('fatherName', v)} />
-              <TextField label={translate('pr.fFatherBn')} value={form.fatherBn} onChange={(v) => setF('fatherBn', v)} />
-              <TextField label={translate('pr.fMother')} value={form.motherName} onChange={(v) => setF('motherName', v)} />
-              <TextField label={translate('pr.fMotherBn')} value={form.motherBn} onChange={(v) => setF('motherBn', v)} />
-              <TextField label={translate('pr.fFatherOcc')} value={form.fatherOccupation} onChange={(v) => setF('fatherOccupation', v)} />
+              <TextField label={translate('pr.fNameBn')} value={form.nameBn} onChange={(v) => setF('nameBn', v)} placeholder={translate('pr.fNameBnPh')} />
+              <TextField label={translate('pr.fNameEn')} value={form.nameEn} onChange={(v) => setF('nameEn', v)} placeholder={translate('pr.fNameEnPh')} />
+              <TextField label={translate('pr.fFather')} value={form.fatherName} onChange={(v) => setF('fatherName', v)} placeholder={translate('pr.fFatherPh')} />
+              <TextField label={translate('pr.fFatherBn')} value={form.fatherBn} onChange={(v) => setF('fatherBn', v)} placeholder={translate('pr.fFatherBnPh')} />
+              <TextField label={translate('pr.fMother')} value={form.motherName} onChange={(v) => setF('motherName', v)} placeholder={translate('pr.fMotherPh')} />
+              <TextField label={translate('pr.fMotherBn')} value={form.motherBn} onChange={(v) => setF('motherBn', v)} placeholder={translate('pr.fMotherBnPh')} />
+              <TextField label={translate('pr.fFatherOcc')} value={form.fatherOccupation} onChange={(v) => setF('fatherOccupation', v)} placeholder={translate('pr.fFatherOccPh')} />
             </div>
           </Accordion>
 
@@ -1185,26 +1703,26 @@ const Options: React.FC = () => {
             <div className="form-grid">
               <TextField label={translate('pr.fDob')} type="date" value={form.dateOfBirth} onChange={(v) => setF('dateOfBirth', v)} />
               <SelectField label={translate('pr.fGender')} value={form.gender} onChange={(v) => setF('gender', v)} options={['Male', 'Female', 'Other']} />
-              <TextField label={translate('pr.fNationality')} value={form.nationality} onChange={(v) => setF('nationality', v)} />
-              <TextField label={translate('pr.fReligion')} value={form.religion} onChange={(v) => setF('religion', v)} />
+              <TextField label={translate('pr.fNationality')} value={form.nationality} onChange={(v) => setF('nationality', v)} placeholder={translate('pr.fNationalityPh')} />
+              <TextField label={translate('pr.fReligion')} value={form.religion} onChange={(v) => setF('religion', v)} placeholder={translate('pr.fReligionPh')} />
               <SelectField label={translate('pr.fMarital')} value={form.maritalStatus} onChange={(v) => setF('maritalStatus', v)} options={['Single', 'Married']} />
-              <TextField label={translate('pr.fSpouse')} value={form.spouseName} onChange={(v) => setF('spouseName', v)} />
+              <TextField label={translate('pr.fSpouse')} value={form.spouseName} onChange={(v) => setF('spouseName', v)} placeholder={translate('pr.fSpousePh')} />
               <SelectField label={translate('pr.fBlood')} value={form.bloodGroup} onChange={(v) => setF('bloodGroup', v)} options={BLOOD_GROUPS} />
               <SelectField label={translate('pr.fNidType')} value={form.nidType} onChange={(v) => setF('nidType', v)} options={NID_TYPES} />
-              <TextField label={translate('pr.fNidNo')} value={form.nidNo} onChange={(v) => setF('nidNo', v)} hint={translate('pr.fNidHint')} />
-              <TextField label={translate('pr.fBirthReg')} value={form.birthRegNo} onChange={(v) => setF('birthRegNo', v)} />
-              <TextField label={translate('pr.fPassport')} value={form.passportNo} onChange={(v) => setF('passportNo', v)} />
+              <TextField label={translate('pr.fNidNo')} value={form.nidNo} onChange={(v) => setF('nidNo', v)} hint={translate('pr.fNidHint')} placeholder={translate('pr.fNidNoPh')} inputMode="numeric" />
+              <TextField label={translate('pr.fBirthReg')} value={form.birthRegNo} onChange={(v) => setF('birthRegNo', v)} placeholder={translate('pr.fBirthRegPh')} inputMode="numeric" />
+              <TextField label={translate('pr.fPassport')} value={form.passportNo} onChange={(v) => setF('passportNo', v)} placeholder={translate('pr.fPassportPh')} />
             </div>
           </Accordion>
 
           <Accordion title={translate('pr.secContact')} icon={I.globe}>
             <div className="form-grid">
-              <TextField label={translate('pr.fMobile')} type="tel" value={form.mobile} onChange={(v) => setF('mobile', v)} placeholder={translate('pr.fMobilePh')} />
-              <TextField label={translate('pr.fMobileConfirm')} type="tel" value={form.mobileConfirm} onChange={(v) => setF('mobileConfirm', v)} />
-              <TextField label={translate('pr.fEmail')} type="email" value={form.email} onChange={(v) => setF('email', v)} placeholder="you@example.com" />
+              <TextField label={translate('pr.fMobile')} type="tel" value={form.mobile} onChange={(v) => setF('mobile', v)} placeholder={translate('pr.fMobilePh')} autoComplete="tel" inputMode="tel" />
+              <TextField label={translate('pr.fMobileConfirm')} type="tel" value={form.mobileConfirm} onChange={(v) => setF('mobileConfirm', v)} placeholder={translate('pr.fMobileConfirmPh')} autoComplete="tel" inputMode="tel" />
+              <TextField label={translate('pr.fEmail')} type="email" value={form.email} onChange={(v) => setF('email', v)} placeholder={translate('pr.fEmailPh')} autoComplete="email" inputMode="email" />
               <div />
               <TextField label={translate('pr.fQuota')} value={form.quota} onChange={(v) => setF('quota', v)} placeholder={translate('pr.fQuotaPh')} />
-              <TextField label={translate('pr.fQuotaDetails')} value={form.quotaDetails} onChange={(v) => setF('quotaDetails', v)} />
+              <TextField label={translate('pr.fQuotaDetails')} value={form.quotaDetails} onChange={(v) => setF('quotaDetails', v)} placeholder={translate('pr.fQuotaDetailsPh')} />
               <TextField label={translate('pr.fDepStatus')} value={form.depStatus} onChange={(v) => setF('depStatus', v)} placeholder={translate('pr.fDepStatusPh')} />
             </div>
           </Accordion>
@@ -1242,10 +1760,10 @@ const Options: React.FC = () => {
                       {['SSC', 'HSC', 'Graduation', 'Masters', 'Other'].map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </Field>
-                  <TextField label={translate('pr.eduCourseName')} value={edu.exam} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, exam: v } : x))} />
-                  <TextField label={translate('pr.eduInstitute')} value={edu.institute} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, institute: v } : x))} />
+                  <TextField label={translate('pr.eduCourseName')} value={edu.exam} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, exam: v } : x))} placeholder={translate('pr.eduCoursePh')} />
+                  <TextField label={translate('pr.eduInstitute')} value={edu.institute} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, institute: v } : x))} placeholder={translate('pr.eduInstitutePh')} />
                   <TextField label={translate('pr.eduResult')} value={edu.result} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, result: v } : x))} placeholder={translate('pr.eduResultVarsityPh')} />
-                  <TextField label={translate('pr.eduYear')} value={edu.year} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, year: v } : x))} />
+                  <TextField label={translate('pr.eduYear')} value={edu.year} onChange={(v) => setF('extraEducation', form.extraEducation.map((x, xi) => xi === i ? { ...x, year: v } : x))} placeholder={translate('pr.eduYearPh')} />
                 </div>
               </div>
             ))}
@@ -1269,13 +1787,13 @@ const Options: React.FC = () => {
                 </div>
                 <div className="form-grid">
                   <TextField label={translate('pr.expJobTitle')} value={exp.title} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, title: v } : x))} placeholder={translate('pr.expJobTitlePh')} />
-                  <TextField label={translate('pr.expCompany')} value={exp.company} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, company: v } : x))} />
+                  <TextField label={translate('pr.expCompany')} value={exp.company} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, company: v } : x))} placeholder={translate('pr.expCompanyPh')} />
                   <TextField label={translate('pr.expFrom')} value={exp.from} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, from: v } : x))} placeholder={translate('pr.expFromPh')} />
                   <TextField label={translate('pr.expTo')} value={exp.to} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, to: v } : x))} placeholder={translate('pr.expToPh')} />
                   <Field label={translate('pr.expResp')} full>
                     <textarea className="textarea" value={exp.responsibilities} onChange={(e) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, responsibilities: e.target.value } : x))} placeholder={translate('pr.expRespPh')} />
                   </Field>
-                  <TextField label={translate('pr.expReference')} value={exp.reference} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, reference: v } : x))} />
+                  <TextField label={translate('pr.expReference')} value={exp.reference} onChange={(v) => setF('experience', form.experience.map((x, xi) => xi === i ? { ...x, reference: v } : x))} placeholder={translate('pr.expReferencePh')} />
                 </div>
               </div>
             ))}
@@ -1339,6 +1857,44 @@ const Options: React.FC = () => {
         <h1>{translate('pr.title')}</h1>
         <p>{translate('pr.sub')}</p>
       </header>
+      <div className="card">
+        <div className="import-panel__head">
+          <div>
+            <h2 className="card-title" style={{ margin: 0 }}>{translate('pr.dataTitle')}</h2>
+            <p className="card-sub" style={{ margin: '3px 0 0' }}>{translate('pr.dataSub')}</p>
+          </div>
+          <div className="btn-row">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => editingId && requestExport('profiles', selectedProfileLabel || editingId, editingId)} disabled={!editingId}>
+              <Icon path={I.download} className="icon--sm" />{translate('pr.exportSelected')}
+            </button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => requestExport('profiles', translate('pr.savedTitle'))} disabled={profiles.length === 0} title={profiles.length === 0 ? translate('transfer.errNoProfiles') : undefined}>
+              <Icon path={I.download} className="icon--sm" />{translate('pr.exportAll')}
+            </button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={toggleProfileImport}>
+              <Icon path={I.upload} className="icon--sm" />{translate('pr.importJson')}
+            </button>
+          </div>
+        </div>
+      </div>
+      {profileImportOpen && (
+        <ImportPanel
+          title={translate('pr.importTitle')}
+          description={translate('pr.importDesc')}
+          warning={translate('pr.importWarn')}
+          fileName={profileImportName}
+          text={profileImportText}
+          preview={profileImportPreview}
+          report={profileImportReport}
+          strategy={profileImportStrategy}
+          busy={profileImportBusy}
+          onFile={handleProfileImportFile}
+          onText={(text) => { setProfileImportText(text); setProfileImportPreview(null); setProfileImportReport(null); }}
+          onValidate={validateProfileImport}
+          onStrategy={setProfileImportStrategy}
+          onConfirm={confirmProfileImport}
+          onClose={toggleProfileImport}
+        />
+      )}
       <div className="profiles-layout">
         <div className="card profile-list-panel">
           <h2 className="card-title">{translate('pr.savedTitle')}</h2>
@@ -1549,10 +2105,10 @@ const Options: React.FC = () => {
           <>
             <div className="form-grid" style={{ marginTop: 14 }}>
               <Field label={translate('sec.newPass')} hint={translate('sec.protectedPassHint')}>
-                <input className="input" type="password" value={protPass} onChange={(e) => setProtPass(e.target.value)} autoComplete="new-password" />
+                <input className="input" type="password" value={protPass} onChange={(e) => setProtPass(e.target.value)} autoComplete="new-password" placeholder={translate('sec.newPassPh')} />
               </Field>
               <Field label={translate('sec.confirmPass')}>
-                <input className="input" type="password" value={protConfirm} onChange={(e) => setProtConfirm(e.target.value)} autoComplete="new-password" />
+                <input className="input" type="password" value={protConfirm} onChange={(e) => setProtConfirm(e.target.value)} autoComplete="new-password" placeholder={translate('sec.confirmPassPh')} />
               </Field>
             </div>
             <div className="btn-row" style={{ marginTop: 12 }}>
@@ -1610,8 +2166,8 @@ const Options: React.FC = () => {
         <h2 className="card-title">{translate('sec.rotateTitle')}</h2>
         <p className="card-sub">{translate('sec.rotateSub')}</p>
         <div className="form-grid">
-          <Field label={translate('sec.newPass')}><input className="input" type="password" value={newPassphrase} onChange={(e) => setNewPassphrase(e.target.value)} autoComplete="new-password" /></Field>
-          <Field label={translate('sec.confirmPass')}><input className="input" type="password" value={confirmPassphrase} onChange={(e) => setConfirmPassphrase(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label={translate('sec.newPass')}><input className="input" type="password" value={newPassphrase} onChange={(e) => setNewPassphrase(e.target.value)} autoComplete="new-password" placeholder={translate('sec.newPassPh')} /></Field>
+          <Field label={translate('sec.confirmPass')}><input className="input" type="password" value={confirmPassphrase} onChange={(e) => setConfirmPassphrase(e.target.value)} autoComplete="new-password" placeholder={translate('sec.confirmPassPh')} /></Field>
         </div>
         <div className="btn-row" style={{ marginTop: 12 }}>
           <button type="button" className="btn btn--primary" onClick={handleRotate} disabled={rotating || !newPassphrase || !confirmPassphrase}>{translate('sec.changeBtn')}</button>
@@ -1641,6 +2197,262 @@ const Options: React.FC = () => {
     </div>
   );
 
+  const appStatusClass = (s: string) => {
+    if (s === 'rejected') return 'tag tag--danger';
+    if (s === 'offer' || s === 'interview' || s === 'assessment' || s === 'applied') return 'tag tag--ok';
+    if (s === 'preparing' || s === 'interested') return 'tag tag--warn';
+    return 'tag tag--muted';
+  };
+
+  const linkedProfileLabel = (id?: string): string => {
+    if (!id) return '';
+    return profiles.find((p) => p.id === id)?.label ?? translate('app.linkedProfileMissing');
+  };
+
+  const isOverdue = (value?: string) => {
+    if (!value) return false;
+    return String(value).slice(0, 10) < todayIso();
+  };
+
+  const renderApplications = () => {
+    const q = appQuery.trim().toLowerCase();
+    const filtered = apps.filter((a) => {
+      if (appFilter !== 'all' && a.status !== appFilter) return false;
+      if (!q) return true;
+      return [
+        a.company, a.role, a.location, a.source, a.department, a.notes,
+        a.contact, a.contactPerson, a.contactEmail, a.contactPhone,
+      ].filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    const emptyLast = (a?: string, b?: string, dir: 1 | -1 = 1) => {
+      if (!a && !b) return 0;
+      if (!a) return 1;
+      if (!b) return -1;
+      return a.localeCompare(b) * dir;
+    };
+    const sorted = [...filtered].sort((a, b) => {
+      switch (appSort) {
+        case 'applied-desc': return emptyLast(b.appliedAt, a.appliedAt);
+        case 'deadline-asc': return emptyLast(a.deadline, b.deadline);
+        case 'company-asc': return emptyLast(a.company.toLowerCase(), b.company.toLowerCase());
+        default: return emptyLast(b.updatedAt, a.updatedAt);
+      }
+    });
+    const counts = APPLICATION_STATUSES.reduce<Record<string, number>>((acc, s) => {
+      acc[s] = apps.filter((a) => a.status === s).length;
+      return acc;
+    }, {});
+
+    return (
+      <div className="main-inner">
+        <header className="page-head">
+          <h1>{translate('app.title')}</h1>
+          <p>{translate('app.sub')}</p>
+        </header>
+
+        {/* Inline editor (same pattern as Profiles): a normal form, not a modal. */}
+        {appEditorOpen && (
+          <div className="card" ref={appEditorRef} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="editor-head">
+              <div style={{ minWidth: 0 }}>
+                <h2 className="card-title" style={{ margin: 0 }}>
+                  {appEditingId ? translate('app.editTitle') : translate('app.newTitle')}
+                </h2>
+                <p className="card-sub" style={{ margin: '3px 0 0' }}>{translate('app.formSub')}</p>
+              </div>
+              <button type="button" className="btn btn--primary editor-head__save" onClick={() => void handleSaveApp()} disabled={appSaving}>
+                {appSaving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
+                {appEditingId ? translate('app.save') : translate('app.create')}
+              </button>
+            </div>
+
+            <div className="stack" style={{ gap: 12 }}>
+              <Accordion title={translate('app.secJob')} icon={I.briefcase} defaultOpen>
+                <div className="form-grid">
+                  <TextField label={translate('app.company')} value={appForm.company} onChange={(v) => setAppF('company', v)} placeholder={translate('app.companyPh')} autoComplete="organization" />
+                  <TextField label={translate('app.role')} value={appForm.role} onChange={(v) => setAppF('role', v)} placeholder={translate('app.rolePh')} />
+                  <TextField label={translate('app.location')} value={appForm.location} onChange={(v) => setAppF('location', v)} placeholder={translate('app.locationPh')} />
+                  <SelectField label={translate('app.employmentType')} value={appForm.employmentType} onChange={(v) => setAppF('employmentType', v)} options={EMPLOYMENT_TYPES} />
+                  <TextField label={translate('app.department')} value={appForm.department} onChange={(v) => setAppF('department', v)} placeholder={translate('app.departmentPh')} />
+                  <TextField label={translate('app.salary')} value={appForm.salary} onChange={(v) => setAppF('salary', v)} placeholder={translate('app.salaryPh')} />
+                  <TextField label={translate('app.source')} value={appForm.source} onChange={(v) => setAppF('source', v)} placeholder={translate('app.sourcePh')} />
+                  <TextField label={translate('app.appliedThrough')} value={appForm.appliedThrough} onChange={(v) => setAppF('appliedThrough', v)} placeholder={translate('app.appliedThroughPh')} />
+                  <TextField label={translate('app.url')} type="url" value={appForm.url} onChange={(v) => setAppF('url', v)} placeholder={translate('app.urlPh')} autoComplete="url" inputMode="url" />
+                </div>
+              </Accordion>
+
+              <Accordion title={translate('app.secApplication')} icon={I.grid} defaultOpen>
+                <div className="form-grid">
+                  <Field label={translate('app.status')}>
+                    <select className="select" value={appForm.status} onChange={(e) => setAppF('status', e.target.value)}>
+                      {APPLICATION_STATUSES.map((s) => <option key={s} value={s}>{translate(appStatusKey(s))}</option>)}
+                    </select>
+                  </Field>
+                  <Field label={translate('app.profile')}>
+                    <select className="select" value={appForm.profileId} onChange={(e) => setAppF('profileId', e.target.value)}>
+                      <option value="">{translate('app.profileNone')}</option>
+                      {appForm.profileId && !profiles.some((p) => p.id === appForm.profileId) && (
+                        <option value={appForm.profileId}>{translate('app.linkedProfileMissing')}</option>
+                      )}
+                      {profiles.map((p) => <option key={p.id} value={p.id}>{p.fullName || p.label}</option>)}
+                    </select>
+                  </Field>
+                  <TextField label={translate('app.appliedAt')} type="date" value={appForm.appliedAt} onChange={(v) => setAppF('appliedAt', v)} />
+                  <TextField label={translate('app.deadline')} type="date" value={appForm.deadline} onChange={(v) => setAppF('deadline', v)} />
+                  <TextField label={translate('app.interviewAt')} type="date" value={appForm.interviewAt} onChange={(v) => setAppF('interviewAt', v)} />
+                  <TextField label={translate('app.followUpAt')} type="date" value={appForm.followUpAt} onChange={(v) => setAppF('followUpAt', v)} />
+                </div>
+              </Accordion>
+
+              <Accordion title={translate('app.secContact')} icon={I.user}>
+                <div className="form-grid">
+                  <TextField label={translate('app.contactPerson')} value={appForm.contactPerson} onChange={(v) => setAppF('contactPerson', v)} placeholder={translate('app.contactPersonPh')} autoComplete="name" />
+                  <TextField label={translate('app.contactEmail')} type="email" value={appForm.contactEmail} onChange={(v) => setAppF('contactEmail', v)} placeholder={translate('app.contactEmailPh')} autoComplete="email" inputMode="email" />
+                  <TextField label={translate('app.contactPhone')} type="tel" value={appForm.contactPhone} onChange={(v) => setAppF('contactPhone', v)} placeholder={translate('app.contactPhonePh')} autoComplete="tel" inputMode="tel" />
+                  <TextField label={translate('app.contact')} value={appForm.contact} onChange={(v) => setAppF('contact', v)} placeholder={translate('app.contactPh')} />
+                  <Field label={translate('app.notes')} full>
+                    <textarea className="textarea" rows={3} value={appForm.notes} onChange={(e) => setAppF('notes', e.target.value)} placeholder={translate('app.notesPh')} />
+                  </Field>
+                </div>
+              </Accordion>
+            </div>
+
+            <div className="btn-row">
+              <button type="button" className="btn btn--primary" onClick={() => void handleSaveApp()} disabled={appSaving}>
+                {appSaving ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.check} className="icon--sm" />}
+                {appEditingId ? translate('app.save') : translate('app.create')}
+              </button>
+              <button type="button" className="btn btn--secondary" onClick={closeAppEditor} disabled={appSaving}>
+                {translate('common.cancel')}
+              </button>
+              <span className="hint">{translate('app.requiredNote')}</span>
+            </div>
+          </div>
+        )}
+
+        <div className="card">
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+            <div className="search-wrap" style={{ flex: '1 1 220px' }}>
+              <span className="search-icon"><Icon path={I.search} className="icon--sm" /></span>
+              <input
+                type="search"
+                className="input search-input"
+                placeholder={translate('app.searchPlaceholder')}
+                aria-label={translate('app.searchAria')}
+                value={appQuery}
+                onChange={(e) => setAppQuery(e.target.value)}
+              />
+            </div>
+            <select className="select" style={{ width: 'auto' }} value={appFilter} onChange={(e) => setAppFilter(e.target.value)} aria-label={translate('app.colStatus')}>
+              <option value="all">{translate('app.filterAll')}</option>
+              {APPLICATION_STATUSES.map((s) => <option key={s} value={s}>{translate(appStatusKey(s))}</option>)}
+            </select>
+            <select className="select" style={{ width: 'auto' }} value={appSort} onChange={(e) => setAppSort(e.target.value)} aria-label={translate('app.sortAria')}>
+              <option value="updated-desc">{translate('app.sortUpdated')}</option>
+              <option value="applied-desc">{translate('app.sortApplied')}</option>
+              <option value="deadline-asc">{translate('app.sortDeadline')}</option>
+              <option value="company-asc">{translate('app.sortCompany')}</option>
+            </select>
+          </div>
+
+          <div className="status-summary" role="group" aria-label={translate('app.summaryAria')}>
+            <button type="button" className={`status-pill${appFilter === 'all' ? ' status-pill--active' : ''}`} onClick={() => setAppFilter('all')}>
+              {translate('app.filterAll')} <strong>{apps.length}</strong>
+            </button>
+            {APPLICATION_STATUSES.filter((s) => counts[s] > 0).map((s) => (
+              <button
+                type="button"
+                key={s}
+                className={`status-pill${appFilter === s ? ' status-pill--active' : ''}`}
+                onClick={() => setAppFilter(s)}
+              >
+                {translate(appStatusKey(s))} <strong>{counts[s]}</strong>
+              </button>
+            ))}
+          </div>
+
+          <div className="btn-row" style={{ marginTop: 0, marginBottom: 14 }}>
+            <button type="button" className="btn btn--primary" onClick={startNewApp}><Icon path={I.plus} className="icon--sm" />{translate('app.newBtn')}</button>
+            <button type="button" className="btn btn--secondary" onClick={() => requestExport('applications', translate('app.title'))} disabled={apps.length === 0}><Icon path={I.download} className="icon--sm" />{translate('app.exportAll')}</button>
+            <button type="button" className="btn btn--secondary" onClick={toggleAppImport}><Icon path={I.upload} className="icon--sm" />{translate('app.importJson')}</button>
+            <span className="tag tag--muted">{translatef('app.count', String(apps.length))}</span>
+          </div>
+
+          {appImportOpen && (
+            <ImportPanel
+              title={translate('app.importTitle')}
+              description={translate('app.importDesc')}
+              warning={translate('app.importWarn')}
+              fileName={appImportName}
+              text={appImportText}
+              preview={appImportPreview}
+              report={appImportReport}
+              strategy={appImportStrategy}
+              busy={appImportBusy}
+              onFile={handleAppImportFile}
+              onText={(text) => { setAppImportText(text); setAppImportPreview(null); setAppImportReport(null); }}
+              onValidate={validateAppImport}
+              onStrategy={setAppImportStrategy}
+              onConfirm={confirmAppImport}
+              onClose={toggleAppImport}
+            />
+          )}
+
+          {apps.length === 0 ? (
+            appEditorOpen ? null : (
+              <div style={{ textAlign: 'center', padding: '26px 10px' }}>
+                <span style={{ color: 'var(--color-text-muted)' }}><Icon path={I.briefcase} className="icon--lg" /></span>
+                <h2 className="card-title" style={{ justifyContent: 'center' }}>{translate('app.emptyTitle')}</h2>
+                <p className="hint" style={{ maxWidth: 460, margin: '0 auto 14px' }}>{translate('app.emptyText')}</p>
+                <button type="button" className="btn btn--primary" onClick={startNewApp}><Icon path={I.plus} className="icon--sm" />{translate('app.newBtn')}</button>
+              </div>
+            )
+          ) : sorted.length === 0 ? (
+            <p className="hint">{translate('app.noMatch')}</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>{translate('app.colJob')}</th>
+                    <th>{translate('app.colStatus')}</th>
+                    <th>{translate('app.colApplied')}</th>
+                    <th>{translate('app.colFollowUp')}</th>
+                    <th>{translate('app.colActions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <strong>{a.company || translate('app.role')}</strong>
+                        {a.role && <div className="muted">{a.role}</div>}
+                        {a.location && <div className="muted">{a.location}</div>}
+                        {a.profileId && <div className="muted">{linkedProfileLabel(a.profileId)}</div>}
+                      </td>
+                      <td><span className={appStatusClass(a.status)}>{translate(appStatusKey(a.status))}</span></td>
+                      <td>{dateOnly(a.appliedAt) || '—'}</td>
+                      <td className={isOverdue(a.followUpAt) && !['offer', 'rejected', 'withdrawn'].includes(a.status) ? 'deadline--overdue' : undefined}>
+                        {dateOnly(a.followUpAt) || '—'}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAppDetailTarget(a)}>{translate('app.view')}</button>
+                          <button type="button" className="btn btn--secondary btn--sm" onClick={() => startEditApp(a)}>{translate('app.edit')}</button>
+                          <button type="button" className="btn btn--danger btn--sm" onClick={() => setAppDeleteTarget(a)}>{translate('app.delete')}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderBackup = () => (
     <div className="main-inner">
       <header className="page-head">
@@ -1648,17 +2460,20 @@ const Options: React.FC = () => {
         <p>{translate('bak.sub')}</p>
       </header>
       <div className="card">
-        <h2 className="card-title">{translate('ov.exportBackup')}</h2>
+        <h2 className="card-title">{translate('bak.exportBackupTitle')}</h2>
         <p className="card-sub">{translate('bak.exportSub')}</p>
-        <button type="button" className="btn btn--primary" onClick={handleExport}><Icon path={I.download} className="icon--sm" />{translate('bak.exportBtn')}</button>
-      </div>
-      <div className="card">
-        <h2 className="card-title">{translate('bak.restoreTitle')}</h2>
-        <p className="card-sub">{translate('bak.restoreSub')}</p>
         <div className="form-grid">
           <Field label={translate('bak.passLabel')} hint={translate('bak.passHint')}>
-            <input className="input" type="password" value={backupPassphrase} onChange={(e) => setBackupPassphrase(e.target.value)} autoComplete="off" />
+            <input className="input" type="password" value={backupPassphrase} onChange={(e) => setBackupPassphrase(e.target.value)} autoComplete="off" placeholder={translate('bak.passPh')} />
           </Field>
+        </div>
+        <div className="btn-row" style={{ marginTop: 12 }}>
+          <button type="button" className="btn btn--primary" onClick={handleExport}><Icon path={I.download} className="icon--sm" />{translate('bak.exportBtn')}</button>
+        </div>
+        <div style={{ borderTop: '1px solid var(--color-border)', margin: '18px 0 16px' }} />
+        <h3 className="form-subtitle" style={{ marginTop: 0 }}>{translate('bak.restoreTitle')}</h3>
+        <p className="card-sub">{translate('bak.restoreSub')}</p>
+        <div className="form-grid">
           <Field label={translate('bak.fileLabel')}>
             <input className="input" type="file" accept="application/json,.json" onChange={(e) => handleRestoreFile(e.target.files?.[0])} />
           </Field>
@@ -1794,6 +2609,7 @@ const Options: React.FC = () => {
     switch (page) {
       case 'overview': return renderOverview();
       case 'profiles': return renderProfiles();
+      case 'applications': return renderApplications();
       case 'documents': return renderDocuments();
       case 'security': return renderSecurity();
       case 'backup': return renderBackup();
@@ -1940,6 +2756,96 @@ const Options: React.FC = () => {
         confirmLabel={translate('dlg.recoveryBtn')}
         onConfirm={async () => { setRecoveryConfirm(false); await handleRecovery(); }}
         onCancel={() => setRecoveryConfirm(false)}
+      />
+
+      {/* Job application tracker: read-only details */}
+      <Modal
+        open={!!appDetailTarget}
+        title={appDetailTarget ? (appDetailTarget.role || appDetailTarget.company || translate('app.title')) : translate('app.title')}
+        description={appDetailTarget?.company || undefined}
+        size="md"
+        onClose={() => setAppDetailTarget(null)}
+        footer={
+          appDetailTarget ? (
+            <>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => requestExport('applications', appDetailTarget.company || appDetailTarget.role || appDetailTarget.id, appDetailTarget.id)}>
+                <Icon path={I.download} className="icon--sm" />{translate('app.exportOne')}
+              </button>
+              <span className="spacer" />
+              <button type="button" className="btn btn--secondary" onClick={() => { const target = appDetailTarget; setAppDetailTarget(null); startEditApp(target); }}>{translate('app.edit')}</button>
+              <button type="button" className="btn btn--danger" onClick={() => { const target = appDetailTarget; setAppDetailTarget(null); setAppDeleteTarget(target); }}>{translate('app.delete')}</button>
+            </>
+          ) : undefined
+        }
+      >
+        {appDetailTarget && (
+          <dl className="detail-grid">
+            <div><dt>{translate('app.status')}</dt><dd><span className={appStatusClass(appDetailTarget.status)}>{translate(appStatusKey(appDetailTarget.status))}</span></dd></div>
+            <div><dt>{translate('app.company')}</dt><dd>{appDetailTarget.company || '—'}</dd></div>
+            <div><dt>{translate('app.role')}</dt><dd>{appDetailTarget.role || '—'}</dd></div>
+            <div><dt>{translate('app.location')}</dt><dd>{appDetailTarget.location || '—'}</dd></div>
+            <div><dt>{translate('app.employmentType')}</dt><dd>{appDetailTarget.employmentType ? (OPTION_LABELS[appDetailTarget.employmentType] ? translate(OPTION_LABELS[appDetailTarget.employmentType]) : appDetailTarget.employmentType) : '—'}</dd></div>
+            <div><dt>{translate('app.department')}</dt><dd>{appDetailTarget.department || '—'}</dd></div>
+            <div><dt>{translate('app.salary')}</dt><dd>{appDetailTarget.salary || '—'}</dd></div>
+            <div><dt>{translate('app.source')}</dt><dd>{appDetailTarget.source || '—'}</dd></div>
+            <div><dt>{translate('app.appliedThrough')}</dt><dd>{appDetailTarget.appliedThrough || '—'}</dd></div>
+            <div className="detail-grid__wide">
+              <dt>{translate('app.url')}</dt>
+              <dd>{isSafeHttpUrl(appDetailTarget.url) ? <a href={appDetailTarget.url} target="_blank" rel="noopener noreferrer">{appDetailTarget.url}</a> : (appDetailTarget.url || '—')}</dd>
+            </div>
+            <div><dt>{translate('app.appliedAt')}</dt><dd>{dateOnly(appDetailTarget.appliedAt) || '—'}</dd></div>
+            <div><dt>{translate('app.deadline')}</dt><dd>{dateOnly(appDetailTarget.deadline) || '—'}</dd></div>
+            <div><dt>{translate('app.interviewAt')}</dt><dd>{dateOnly(appDetailTarget.interviewAt) || '—'}</dd></div>
+            <div><dt>{translate('app.followUpAt')}</dt><dd>{dateOnly(appDetailTarget.followUpAt) || '—'}</dd></div>
+            <div><dt>{translate('app.profile')}</dt><dd>{linkedProfileLabel(appDetailTarget.profileId) || '—'}</dd></div>
+            <div><dt>{translate('app.contactPerson')}</dt><dd>{appDetailTarget.contactPerson || '—'}</dd></div>
+            <div><dt>{translate('app.contactEmail')}</dt><dd>{appDetailTarget.contactEmail || '—'}</dd></div>
+            <div><dt>{translate('app.contactPhone')}</dt><dd>{appDetailTarget.contactPhone || '—'}</dd></div>
+            <div><dt>{translate('app.contact')}</dt><dd>{appDetailTarget.contact || '—'}</dd></div>
+            <div className="detail-grid__wide"><dt>{translate('app.notes')}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{appDetailTarget.notes || '—'}</dd></div>
+            <div><dt>{translate('app.createdAt')}</dt><dd>{dateOnly(appDetailTarget.createdAt) || '—'}</dd></div>
+            <div><dt>{translate('app.updatedAt')}</dt><dd>{dateOnly(appDetailTarget.updatedAt) || '—'}</dd></div>
+          </dl>
+        )}
+      </Modal>
+
+      {/* Job application tracker: unsaved-changes guard (same pattern as Profiles) */}
+      <ConfirmDialog
+        open={appDiscardOpen}
+        title={translate('dlg.discardTitle')}
+        message={translate('dlg.discardMsg')}
+        confirmLabel={translate('dlg.discardBtn')}
+        cancelLabel={translate('dlg.keepEditing')}
+        danger
+        onConfirm={() => {
+          const action = pendingAppActionRef.current;
+          pendingAppActionRef.current = null;
+          setAppDiscardOpen(false);
+          action?.();
+        }}
+        onCancel={() => { pendingAppActionRef.current = null; setAppDiscardOpen(false); }}
+      />
+
+      {/* Job application tracker: delete */}
+      <ConfirmDialog
+        open={!!appDeleteTarget}
+        title={translate('app.deleteTitle')}
+        message={appDeleteTarget ? translatef('app.deleteMsg', appDeleteTarget.company || appDeleteTarget.role || '') : ''}
+        confirmLabel={translate('common.delete')}
+        danger
+        onConfirm={handleDeleteApp}
+        onCancel={() => setAppDeleteTarget(null)}
+      />
+
+      {/* Plaintext JSON export confirmation (profiles and tracker) */}
+      <ConfirmDialog
+        open={!!exportRequest}
+        title={translate('transfer.exportTitle')}
+        message={exportRequest ? `${translatef('transfer.exportMsg', exportRequest.label)} ${translate('transfer.exportWarn')}` : ''}
+        confirmLabel={translate('transfer.exportBtn')}
+        busy={exporting}
+        onConfirm={handleExportConfirmed}
+        onCancel={() => setExportRequest(null)}
       />
     </div>
   );

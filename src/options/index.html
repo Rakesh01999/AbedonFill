@@ -21,6 +21,7 @@
         --color-error-soft: #FEF2F2;
         --color-warn: #92400E;
         --color-warn-soft: #FFFBEB;
+        --color-warn-border: #FDE68A;
         --radius: 12px;
         --radius-sm: 10px;
         --focus-ring: 0 0 0 3px var(--color-primary-ring);
@@ -83,14 +84,19 @@
       .dot--off { background: var(--color-border-strong); }
 
       .main { flex: 1; min-width: 0; padding: 26px 28px 48px; }
-      .main-inner { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+      .main-inner { max-width: 1040px; min-width: 0; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+      /* Page renderers return their own .main-inner inside the shell's
+         .main-inner. Without this, auto cross-axis margins stop the inner
+         one from stretching and the table's min-content width overflows the
+         viewport on narrow screens. */
+      .main-inner .main-inner { margin: 0; max-width: none; width: 100%; }
       .page-head h1 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -.02em; }
       .page-head p { margin: 5px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--color-text-muted); max-width: 640px; }
 
       /* ---------- Cards & sections ---------- */
       .card {
         background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius);
-        padding: 18px;
+        padding: 18px; min-width: 0;
       }
       .card + .card { margin-top: 0; }
       .card-title { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
@@ -113,7 +119,7 @@
       .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 16px; }
       .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
       .field--full { grid-column: 1 / -1; }
-      .field label { font-size: 12.5px; font-weight: 600; color: var(--color-text); }
+      .field > label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--color-text); }
       .field .req { color: var(--color-error); }
       .field-hint { font-size: 11.5px; color: var(--color-text-muted); }
       .input, .select, .textarea {
@@ -125,6 +131,11 @@
       .textarea { min-height: 64px; resize: vertical; line-height: 1.5; }
       .input:hover, .select:hover, .textarea:hover { border-color: #94A3B8; }
       .input:focus-visible, .select:focus-visible, .textarea:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--focus-ring); }
+      /* Placeholder uses the muted token so it stays readable if a dark theme
+         (which only redefines the custom properties) is enabled later. */
+      .input::placeholder, .textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
+      .form-subtitle { margin: 14px 0 0; font-size: 13px; font-weight: 750; color: var(--color-text); }
+      .form-subtitle:first-child { margin-top: 0; }
       .check-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 550; cursor: pointer; min-height: 40px; }
       .check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--color-primary); cursor: pointer; }
       .search-wrap { position: relative; }
@@ -157,6 +168,29 @@
       .banner svg { flex: 0 0 auto; margin-top: 1px; }
       .banner--error { background: var(--color-error-soft); color: var(--color-error); border: 1px solid #FECACA; }
       .banner--success { background: var(--color-primary-soft); color: #14532D; border: 1px solid #BBF7D0; }
+      /* Persistent security/info notice: amber, bordered, never dismissible
+         and visually distinct from error/success banners. */
+      .notice {
+        display: flex; gap: 10px; align-items: flex-start;
+        padding: 11px 13px; border-radius: var(--radius-sm);
+        font-size: 12.8px; line-height: 1.55;
+      }
+      .notice__icon {
+        flex: 0 0 auto; display: grid; place-items: center;
+        width: 26px; height: 26px; border-radius: 8px;
+      }
+      .notice__body { min-width: 0; }
+      .notice__title {
+        margin: 0 0 2px; font-size: 10.5px; font-weight: 800;
+        letter-spacing: .07em; text-transform: uppercase;
+      }
+      .notice__text { margin: 0; overflow-wrap: anywhere; }
+      .notice--security {
+        background: var(--color-warn-soft); border: 1px solid var(--color-warn-border);
+        color: var(--color-text);
+      }
+      .notice--security .notice__icon { background: #FEF3C7; color: var(--color-warn); }
+      .notice--security .notice__title { color: var(--color-warn); }
       .hint { font-size: 12.5px; line-height: 1.55; color: var(--color-text-muted); }
       .muted { color: var(--color-text-muted); }
 
@@ -247,7 +281,7 @@
       .custom-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 8px; align-items: center; }
 
       /* ---------- Tables / lists ---------- */
-      .table-wrap { overflow-x: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+      .table-wrap { overflow-x: auto; max-width: 100%; min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
       table.data { width: 100%; border-collapse: collapse; font-size: 13px; }
       table.data th {
         text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--color-text-muted);
@@ -258,6 +292,9 @@
       .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
       .tag--ok { background: var(--color-primary-soft); color: var(--color-primary); }
       .tag--muted { background: #F1F5F9; color: var(--color-text-muted); }
+      .tag--warn { background: var(--color-warn-soft); color: var(--color-warn); }
+      .tag--danger { background: var(--color-error-soft); color: var(--color-error); }
+      .deadline--overdue { color: var(--color-error); font-weight: 650; }
       .doc-row, .share-box {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
         border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #fff; padding: 10px 12px;
@@ -325,6 +362,43 @@
         .modal-foot .btn { flex: 1 1 auto; }
       }
 
+      /* ---------- Application tracker ---------- */
+      .status-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+      .status-pill {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 999px;
+        background: #fff; color: var(--color-text-muted); font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      .status-pill strong { color: var(--color-text); font-size: 12px; }
+      .status-pill:hover { border-color: var(--color-border-strong); background: var(--color-secondary); }
+      .status-pill--active { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary); }
+      .status-pill--active strong { color: var(--color-primary); }
+      .status-pill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+      /* ---------- JSON import / export ---------- */
+      .import-panel {
+        display: flex; flex-direction: column; gap: 13px;
+        border: 1px dashed var(--color-border-strong); border-radius: var(--radius);
+        background: var(--color-secondary); padding: 16px;
+      }
+      .import-panel__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .import-preview, .import-report { display: flex; flex-direction: column; gap: 10px; }
+      .import-preview__list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #fff; }
+      .import-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid var(--color-border); font-size: 12.5px; }
+      .import-row:last-child { border-bottom: none; }
+      .import-row__label { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+      .import-row__issues { color: var(--color-text-muted); font-size: 11.5px; }
+      .issue-list { margin: 0; padding-left: 18px; color: var(--color-text-muted); font-size: 12px; line-height: 1.55; }
+      .issue-list li { overflow-wrap: anywhere; }
+
+      /* ---------- Details ---------- */
+      .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0; }
+      .detail-grid > div { min-width: 0; }
+      .detail-grid__wide { grid-column: 1 / -1; }
+      .detail-grid dt { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--color-text-muted); font-weight: 700; margin-bottom: 2px; }
+      .detail-grid dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+      .detail-grid a { color: var(--color-primary); }
+
       /* ---------- Responsive ---------- */
       /* Below the desktop range the editor would get too narrow beside the
          panel: go single-column and reset sticky (it would pin the panel over
@@ -357,6 +431,8 @@
       @media (max-width: 640px) {
         .form-grid { grid-template-columns: 1fr; }
         .custom-row { grid-template-columns: 1fr; }
+        .detail-grid { grid-template-columns: 1fr; }
+        .import-panel__head { flex-direction: column; }
         .page-head h1 { font-size: 20px; }
         .btn-row .btn { flex: 1 1 auto; }
         .editor-head__save { width: 100%; margin-left: 0; }

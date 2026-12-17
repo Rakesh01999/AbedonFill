@@ -12,6 +12,8 @@ import {
   executeFillPlan,
   startActivityTracking,
   onVaultLockBroadcast,
+  listApplications,
+  createApplication,
   type ProfileSummary,
 } from '@/shared/autofill-client';
 import { translate, translatef, useLanguage } from '@/localization/i18n';
@@ -43,6 +45,7 @@ const I = {
   check: (<><circle cx="12" cy="12" r="10" /><path d="m8.5 12.5 2.5 2.5 4.5-5" /></>),
   alert: (<><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>),
   shield: (<><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></>),
+  briefcase: (<><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /></>),
   settings: (<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l-.22-.38a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>),
 };
 
@@ -76,6 +79,7 @@ export const Popup: React.FC = () => {
   const [inspected, setInspected] = React.useState<InspectedState | null>(null);
   const [approved, setApproved] = React.useState<number[]>([]);
   const [success, setSuccess] = React.useState('');
+  const [appCount, setAppCount] = React.useState(0);
 
   const refreshProfiles = React.useCallback(async () => {
     const list = await listProfileSummaries();
@@ -195,6 +199,39 @@ export const Popup: React.FC = () => {
       const stillReview = entries.filter((e: any) => e.status === 'Needs review').length;
       resetInspection();
       setSuccess(translatef('popup.doneSummary', String(outcome.filled), String(outcome.total)) + (stillReview > 0 ? translatef('popup.doneReviewLeft', String(stillReview)) : ''));
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  React.useEffect(() => {
+    if (!unlocked) { setAppCount(0); return; }
+    listApplications().then((list) => setAppCount(list.length)).catch(() => undefined);
+  }, [unlocked]);
+
+  const handleTrackPage = async () => {
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      const tab = await getActiveTab();
+      if (!tab.url) throw new Error(translate('popup.errNoTab'));
+      let host = '';
+      try { host = new URL(tab.url).hostname; } catch { /* not a web page */ }
+      if (!host) throw new Error(translate('popup.errOpenForm'));
+      await createApplication({
+        company: host,
+        role: tab.title || '',
+        url: tab.url,
+        source: host,
+        status: 'applied',
+        appliedAt: new Date().toISOString().slice(0, 10),
+      });
+      const list = await listApplications();
+      setAppCount(list.length);
+      setSuccess(translate('popup.trackedPage'));
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -424,6 +461,24 @@ export const Popup: React.FC = () => {
           )}
         </section>
       )}
+
+      {/* Application tracker */}
+      <section className="popup__section" aria-labelledby="apps-heading">
+        <h2 id="apps-heading" className="section-title">
+          <Icon path={I.briefcase} className="icon--sm" /> {translate('popup.appsTitle')}
+        </h2>
+        <p className="hint">
+          {appCount > 0 ? translatef('popup.appsCount', String(appCount)) : translate('popup.appsNone')}
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn--secondary" onClick={handleTrackPage} disabled={busy}>
+            {translate('popup.trackPage')}
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
+            {translate('popup.openTracker')}
+          </button>
+        </div>
+      </section>
 
       {/* Navigation */}
       <nav className="popup__nav" aria-label={translate('popup.manageProfiles')}>

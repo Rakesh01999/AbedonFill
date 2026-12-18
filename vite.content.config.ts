@@ -13,6 +13,10 @@ import tsconfigPaths from 'vite-tsconfig-paths';
  */
 export default defineConfig({
   plugins: [tsconfigPaths()],
+  // The content-script build writes into dist/assets (shared with the main
+  // build). Without this, Vite copies public/ again into dist/assets/vendor,
+  // duplicating every PDF/OCR asset.
+  publicDir: false,
   build: {
     outDir: 'dist/assets',
     emptyOutDir: false,

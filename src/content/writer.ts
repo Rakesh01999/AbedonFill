@@ -1,194 +1,208 @@
-import { FieldDescriptor } from '@/autofill/detection/inspector';
+import {
+  findFieldElement,
+  radioGroupElements,
+  type FieldDescriptor,
+  type FillableElement,
+} from '@/autofill/detection/inspector';
+import { findMatchingOption, isHardSkipField, normalizeDateForInput } from '@/autofill/field-policy';
 
-/** Write a value to a form field using native events.
- *  Dispatches trusted 'change' and 'input' events to notify the page.
- *  Safe for isolated-world execution; never accesses vault or sensitive data.
+/**
+ * DOM writer for approved fill plans.
+ *
+ * Runs in the isolated content-script world. It never touches the vault, never
+ * submits a form, and only writes entries the user approved. Values are set
+ * through the native prototype setters so React/Vue/Angular-controlled inputs
+ * observe the change, followed by input/change/blur events.
  */
-export function writeValue(
-  descriptor: FieldDescriptor,
-  value: string,
-): boolean {
-  try {
-    // Find the form element by searching up from the field
-    let field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null =
-      null;
 
-    // Use the descriptor's domId if available
-    if (descriptor.domId) {
-      const el = document.getElementById(descriptor.domId);
-      if (el && (el as Node).nodeType === Node.ELEMENT_NODE) {
-        field = el as
-          | HTMLInputElement
-          | HTMLTextAreaElement
-          | HTMLSelectElement;
-      }
+export interface WriteResult {
+  ok: boolean;
+  reason?: string;
+}
+
+const normalized = (value: string | null | undefined): string =>
+  (value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+function labelOfRadio(radio: HTMLInputElement): string {
+  return (radio.closest('label')?.textContent || radio.getAttribute('aria-label') || radio.value || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function dispatch(field: Element, type: 'input' | 'change' | 'blur' | 'focus'): void {
+  if (type === 'input') {
+    try {
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText' }));
+      return;
+    } catch {
+      // InputEvent is unavailable in some test environments.
     }
+  }
+  field.dispatchEvent(new Event(type, { bubbles: type !== 'blur' && type !== 'focus', cancelable: true }));
+}
 
-    // Fallback: search by name
-    if (!field && descriptor.name) {
-      const el = document.querySelector(
-        `input[name="${descriptor.name}"],
-textarea[name="${descriptor.name}"],
-select[name="${descriptor.name}"]`,
-      ) as
-        | HTMLInputElement
-        | HTMLTextAreaElement
-        | HTMLSelectElement;
-      if (el) field = el;
-    }
-
-    // Fallback: search by label
-    if (!field && descriptor.label) {
-      const fields = document.querySelectorAll(
-        'input, textarea, select',
-      ) as NodeListOf<
-        | HTMLInputElement
-        | HTMLTextAreaElement
-        | HTMLSelectElement
-      >;
-      for (const el of fields) {
-        const ariaLabel = el.getAttribute('aria-label');
-        const placeholder = el.getAttribute('placeholder');
-        if (
-          ariaLabel &&
-          ariaLabel.toLowerCase().includes(descriptor.label.toLowerCase())
-        ) {
-          field = el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-          break;
-        }
-        if (
-          placeholder &&
-          placeholder.toLowerCase().includes(descriptor.label.toLowerCase())
-        ) {
-          field = el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-          break;
-        }
-      }
-    }
-
-    // Fallback: search by the descriptor id
-    if (!field && descriptor.id) {
-      const el = document.getElementById(descriptor.id as string);
-      if (el && (el as Node).nodeType === Node.ELEMENT_NODE) {
-        field = el as
-          | HTMLInputElement
-          | HTMLTextAreaElement
-          | HTMLSelectElement;
-      }
-    }
-
-    if (!field) {
-      console.warn(
-        `[abedon-fill] Could not find field element for descriptor:`,
-        descriptor,
-      );
-      return false;
-    }
-
-    // Skip hidden, disabled, or readonly fields
-    // Use hasAttribute for readOnly since HTMLSelectElement may not have the typed property
-    if (
-      field.disabled ||
-      field.hasAttribute('readonly') ||
-      field.getAttribute('type') === 'hidden'
-    ) {
-      console.warn(
-        `[abedon-fill] Field skipped - disabled/readonly:`,
-        descriptor.id,
-      );
-      return false;
-    }
-
-    // Radio groups: check the option whose value matches the planned value.
-    if (descriptor.type === 'radio' && descriptor.name) {
-      const radios = document.querySelectorAll<HTMLInputElement>(
-        `input[type="radio"][name="${CSS.escape(descriptor.name)}"]`,
-      );
-      for (const radio of Array.from(radios)) {
-        if (radio.disabled) continue;
-        if (radio.value === value) {
-          radio.checked = true;
-          radio.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-          radio.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-          return true;
-        }
-      }
-      console.warn(`[abedon-fill] No radio option "${value}" in group ${descriptor.name}`);
-      return false;
-    }
-
-    // Checkboxes: set the checked state from the planned value.
-    if (field instanceof HTMLInputElement && field.type === 'checkbox') {
-      const truthy =
-        ['true', 'yes', 'on', '1'].includes(value.toLowerCase()) || value === field.value;
-      field.checked = truthy;
-      field.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-      return truthy;
-    }
-
-    // Selects: choose the matching option by value or label, then set .value
-    // (setAttribute('value', …) does not change a select's selection).
-    if (field instanceof HTMLSelectElement) {
-      const opt = Array.from(field.options).find(
-        (o) => o.value === value || o.label === value || o.text.trim() === value,
-      );
-      if (!opt) {
-        console.warn(`[abedon-fill] No select option matching "${value}" for ${descriptor.id}`);
-        return false;
-      }
-      field.value = opt.value;
-      field.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-      return true;
-    }
-
-    // Do not overwrite values that are not empty, unless the field is explicitly empty
-    const existingValue = field.getAttribute('value') || '';
-    if (existingValue && existingValue !== value) {
-      // Field already has user-entered content; do not overwrite without explicit approval
-      console.debug(
-        `[abedon-fill] Not overwriting existing value in field:`,
-        descriptor.id,
-      );
-      return false;
-    }
-
-    // Set the value via the native setter so framework-controlled inputs and
-    // textareas actually update (setAttribute('value') no-ops on textareas
-    // and is ignored by React-controlled inputs).
-    if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
-      const proto =
-        field instanceof HTMLTextAreaElement
-          ? HTMLTextAreaElement.prototype
-          : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (setter) setter.call(field, value);
-      else field.value = value;
-    }
-
-    // Dispatch native events to notify the page and any frameworks
-    const inputEvent = new Event('input', { bubbles: true, cancelable: true });
-    const changeEvent = new Event('change', { bubbles: true, cancelable: true });
-
-    field.dispatchEvent(inputEvent);
-    field.dispatchEvent(changeEvent);
-
-    console.debug(
-      `[abedon-fill] Wrote value to field ${descriptor.id}:`,
-      value,
-    );
+function setNativeValue(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): boolean {
+  const prototype =
+    field instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : field instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+  if (!setter) {
+    field.value = value;
     return true;
-  } catch (error) {
-    console.error(`[abedon-fill] Error writing value to field:`, error);
-    return false;
+  }
+  setter.call(field, value);
+  return true;
+}
+
+function setTextValue(field: HTMLInputElement | HTMLTextAreaElement, value: string): WriteResult {
+  const current = field.value;
+  if (current && current !== value) {
+    return { ok: false, reason: 'already-filled' };
+  }
+
+  const previous = field.value;
+  field.focus?.();
+  setNativeValue(field, value);
+  const validity = field.validity;
+  if (validity) {
+    const rejected =
+      validity.typeMismatch || validity.patternMismatch || validity.badInput ||
+      validity.rangeUnderflow || validity.rangeOverflow || validity.stepMismatch;
+    if (rejected) {
+      setNativeValue(field, previous);
+      return { ok: false, reason: 'invalid-value' };
+    }
+  }
+  dispatch(field, 'input');
+  dispatch(field, 'change');
+  field.blur?.();
+  return { ok: true };
+}
+
+function setSelectValue(field: HTMLSelectElement, value: string): WriteResult {
+  const options = Array.from(field.options)
+    .filter((option) => !option.disabled)
+    .map((option) => ({ value: option.value, label: (option.label || option.text || '').trim() }));
+  const match = findMatchingOption(value, options);
+  if (!match) return { ok: false, reason: 'no-matching-option' };
+
+  // Don't overwrite a choice the user already made. A selected-by-default
+  // option (placeholder or server default) may still be replaced.
+  const selected = field.options[field.selectedIndex];
+  if (field.value && field.value !== match.value && selected && !selected.defaultSelected) {
+    return { ok: false, reason: 'already-filled' };
+  }
+
+  field.focus?.();
+  setNativeValue(field, match.value);
+  dispatch(field, 'input');
+  dispatch(field, 'change');
+  field.blur?.();
+  return { ok: true };
+}
+
+function setRadioValue(field: HTMLInputElement, value: string): WriteResult {
+  const radios = radioGroupElements(field);
+  const wanted = normalized(value);
+  const match =
+    radios.find((radio) => normalized(radio.value) === wanted) ||
+    radios.find((radio) => {
+      const label = normalized(labelOfRadio(radio));
+      return label === wanted || (wanted.length >= 3 && label.includes(wanted)) || (label.length >= 3 && wanted.includes(label));
+    });
+  if (!match) return { ok: false, reason: 'no-matching-radio' };
+
+  const alreadyChecked = radios.find((radio) => radio.checked);
+  if (alreadyChecked && alreadyChecked !== match) {
+    return { ok: false, reason: 'already-filled' };
+  }
+  if (!match.checked) {
+    match.click();
+  } else {
+    dispatch(match, 'change');
+  }
+  return { ok: true };
+}
+
+function setCheckboxValue(field: HTMLInputElement, value: string): WriteResult {
+  const truthy = ['true', 'yes', 'on', '1', 'checked'].includes(value.toLowerCase()) || value === field.value;
+  if (!truthy) {
+    // Never un-check something the user may have chosen.
+    return field.checked ? { ok: false, reason: 'already-filled' } : { ok: true };
+  }
+  if (!field.checked) {
+    field.click();
+  } else {
+    dispatch(field, 'change');
+  }
+  return { ok: true };
+}
+
+function setContentEditableValue(field: HTMLElement, value: string): WriteResult {
+  const current = (field.textContent || '').trim();
+  if (current && current !== value) return { ok: false, reason: 'already-filled' };
+  field.focus?.();
+  field.textContent = value;
+  dispatch(field, 'input');
+  field.blur?.();
+  return { ok: true };
+}
+
+/** Write a single approved value. Returns a detailed result (never throws). */
+export function writeValue(descriptor: FieldDescriptor, value: string): WriteResult {
+  try {
+    if (isHardSkipField(descriptor)) return { ok: false, reason: 'unsupported-field' };
+    const field: FillableElement | null = findFieldElement(descriptor);
+    if (!field) return { ok: false, reason: 'field-not-found' };
+
+    if ((field as HTMLInputElement).disabled || field.getAttribute('aria-disabled') === 'true') {
+      return { ok: false, reason: 'disabled' };
+    }
+    if (field.hasAttribute('readonly') || field.getAttribute('aria-readonly') === 'true') {
+      return { ok: false, reason: 'readonly' };
+    }
+
+    let finalValue = (value || '').trim();
+    if (!finalValue) return { ok: false, reason: 'empty-value' };
+
+    if (field instanceof HTMLInputElement && field.type === 'radio') {
+      return setRadioValue(field, finalValue);
+    }
+    if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+      return setCheckboxValue(field, finalValue);
+    }
+    if (field instanceof HTMLSelectElement) {
+      return setSelectValue(field, finalValue);
+    }
+    if (field instanceof HTMLInputElement && field.type === 'date') {
+      finalValue = normalizeDateForInput(finalValue) || finalValue;
+    }
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      return setTextValue(field, finalValue);
+    }
+    if (field.isContentEditable || descriptor.type === 'contenteditable') {
+      return setContentEditableValue(field, finalValue);
+    }
+    return { ok: false, reason: 'unsupported-element' };
+  } catch {
+    return { ok: false, reason: 'write-error' };
   }
 }
 
-/** Write values to multiple fields from a fill plan.
- *  Only writes to Confirmed entries; skips Needs review (requires user approval).
- *  Skips all Skipped entries (CAPTCHA, OTP, passwords, etc.).
- *  Never auto-submits the form.
+export interface FillPlanOutcome {
+  filled: number;
+  skipped: number;
+  needsReview: number;
+  failed: number;
+  failures: Array<{ id: string; reason: string }>;
+}
+
+/**
+ * Writes Confirmed entries only. Needs-review entries stay untouched until the
+ * user approves them; skipped entries are never written. Never submits.
  */
 export function writeFillPlan(
   plan: ReadonlyArray<{
@@ -197,36 +211,38 @@ export function writeFillPlan(
     value?: string;
     canonical?: string;
   }>,
-): {
-  filled: number;
-  skipped: number;
-  needsReview: number;
-} {
+): FillPlanOutcome {
   let filled = 0;
   let skipped = 0;
   let needsReview = 0;
+  let failed = 0;
+  const failures: Array<{ id: string; reason: string }> = [];
 
   for (const entry of plan) {
-    // Skip fields that are marked as Skipped (hard skips: password, CAPTCHA, OTP, payment, etc.)
     if (entry.status === 'Skipped') {
       skipped++;
       continue;
     }
-
-    // Fields needing review require explicit user approval - do not auto-fill
     if (entry.status === 'Needs review') {
       needsReview++;
       continue;
     }
+    if (entry.status !== 'Confirmed' || !entry.descriptor || !entry.value) continue;
 
-    // Confirmed fields: auto-fill with safety checks
-    if (entry.status === 'Confirmed' && entry.descriptor && entry.value) {
-      const success = writeValue(entry.descriptor, entry.value);
-      if (success) {
-        filled++;
-      }
+    const result = writeValue(entry.descriptor, entry.value);
+    if (result.ok) {
+      filled++;
+    } else {
+      const reason = result.reason || 'write-failed';
+      const policySkip = [
+        'already-filled', 'no-matching-option', 'no-matching-radio',
+        'unsupported-field', 'disabled', 'readonly', 'unsupported-element',
+      ].includes(reason);
+      if (policySkip) skipped++;
+      else failed++;
+      failures.push({ id: entry.descriptor.id, reason });
     }
   }
 
-  return { filled, skipped, needsReview };
+  return { filled, skipped, needsReview, failed, failures };
 }

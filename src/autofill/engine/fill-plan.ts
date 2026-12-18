@@ -1,80 +1,17 @@
 import { MatchResult } from '@/autofill/matching/matcher';
+import {
+  findMatchingOption,
+  isHardSkipField,
+  isSensitiveCanonical,
+  normalizeDateForInput,
+} from '@/autofill/field-policy';
+import type { FieldDescriptor } from '@/autofill/detection/inspector';
 
-const SENSITIVE_FIELDS = new Set([
-  'dateofbirth',
-  'fullname',
-  'namebn',
-  'nameen',
-  'nid',
-  'passport',
-  'gender',
-  'nationality',
-]);
+export { findMatchingOption, normalizeDateForInput };
 
 const HIGH_CONFIDENCE_THRESHOLD = 0.8;
 
-type CanonicalField =
-  | 'fullName'
-  | 'nameBn'
-  | 'nameEn'
-  | 'dateOfBirth'
-  | 'gender'
-  | 'nationality'
-  | 'email'
-  | 'mobile'
-  | 'presentAddress'
-  | 'permanentAddress'
-  | 'division'
-  | 'district'
-  | 'upazila'
-  | 'postcode'
-  | 'exam'
-  | 'result'
-  | 'year'
-  | 'roll'
-  | 'registration'
-  | 'organization'
-  | 'title'
-  | 'from'
-  | 'to'
-  | 'responsibilities'
-  | 'reference';
-
-interface AddressSegment {
-  line1?: string;
-  division?: string;
-  district?: string;
-  upazila?: string;
-  postcode?: string;
-}
-
-interface ProfileData {
-  fullName?: string;
-  nameBn?: string;
-  nameEn?: string;
-  dateOfBirth?: string;
-  gender?: string;
-  nationality?: string;
-  email?: string;
-  mobile?: string;
-  presentAddress?: AddressSegment;
-  permanentAddress?: AddressSegment;
-  division?: string;
-  district?: string;
-  upazila?: string;
-  postcode?: string;
-  exam?: string;
-  result?: string;
-  year?: string;
-  roll?: string;
-  registration?: string;
-  organization?: string;
-  title?: string;
-  from?: string;
-  to?: string;
-  responsibilities?: string;
-  reference?: string;
-}
+export type CanonicalField = string;
 
 export interface FillPlanEntry {
   canonical: CanonicalField;
@@ -83,263 +20,244 @@ export interface FillPlanEntry {
   status: 'Confirmed' | 'Needs review' | 'Skipped';
   reason: string;
   mask: boolean;
+  confidence: number;
 }
 
 export type FillPlan = ReadonlyArray<FillPlanEntry>;
 
-function isSensitiveField(canonical: string): boolean {
-  return SENSITIVE_FIELDS.has(canonical.toLowerCase());
+interface AddressSegment {
+  line1?: string;
+  division?: string;
+  district?: string;
+  upazila?: string;
+  postcode?: string;
+  post?: string;
+  careOf?: string;
+}
+
+interface ProfileData {
+  [key: string]: unknown;
+  presentAddress?: AddressSegment;
+  permanentAddress?: AddressSegment;
+  educationRecords?: unknown[];
+  experienceRecords?: unknown[];
+}
+
+function joinAddress(address: AddressSegment | undefined): string {
+  if (!address) return '';
+  return [address.line1, address.division, address.district, address.upazila, address.post, address.postcode]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(', ');
+}
+
+function genericValue(canonical: string, profile: ProfileData): string {
+  const raw = profile[canonical];
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'number') return String(raw);
+  if (raw && typeof raw === 'object') {
+    const address = raw as AddressSegment;
+    if ('line1' in address || 'district' in address || 'division' in address) return joinAddress(address);
+    return Object.values(raw as Record<string, unknown>).filter((v): v is string => typeof v === 'string').join(', ');
+  }
+  return '';
+}
+
+export function getValue(
+  canonical: CanonicalField,
+  profile: ProfileData,
+  recordIndex?: number,
+  recordKind?: 'education' | 'experience',
+): string {
+  if (typeof recordIndex === 'number') {
+    const records =
+      recordKind === 'experience'
+        ? profile.experienceRecords
+        : recordKind === 'education'
+          ? profile.educationRecords
+          : null;
+    if (Array.isArray(records)) {
+      const record = records[recordIndex];
+      if (record && typeof record === 'object') {
+        const row = record as Record<string, unknown>;
+        const stringOf = (value: unknown) => (typeof value === 'string' ? value : '');
+        if (canonical === 'organization') return stringOf(row.company) || stringOf(row.institute) || stringOf(row.organization);
+        if (canonical === 'title') return stringOf(row.title) || stringOf(row.exam);
+        if (canonical === 'exam') return stringOf(row.exam) || stringOf(row.title);
+        if (canonical === 'result') return stringOf(row.result);
+        const direct = stringOf(row[canonical]);
+        if (direct) return direct;
+      }
+    }
+  }
+
+  const fullName = typeof profile.fullName === 'string' ? profile.fullName.trim() : '';
+  switch (canonical) {
+    case 'firstName': {
+      if (fullName) return fullName.split(/\s+/)[0];
+      return genericValue(canonical, profile);
+    }
+    case 'lastName': {
+      if (fullName) {
+        const parts = fullName.split(/\s+/);
+        return parts.length > 1 ? parts.slice(1).join(' ') : '';
+      }
+      return genericValue(canonical, profile);
+    }
+    case 'presentAddress':
+      return joinAddress(profile.presentAddress) || genericValue(canonical, profile);
+    case 'permanentAddress':
+      return joinAddress(profile.permanentAddress) || genericValue(canonical, profile);
+    case 'mobile':
+      return String(profile.mobile || profile.phone || '');
+    default:
+      return genericValue(canonical, profile);
+  }
+}
+
+const LABELS: Record<string, string> = {
+  fullName: 'Full Name',
+  firstName: 'First Name',
+  lastName: 'Last Name',
+  nameBn: 'Name (Bangla)',
+  nameEn: 'Name (English)',
+  dateOfBirth: 'Date of Birth',
+  gender: 'Gender',
+  nationality: 'Nationality',
+  email: 'Email',
+  mobile: 'Mobile number',
+  presentAddress: 'Present address',
+  permanentAddress: 'Permanent address',
+  division: 'Division',
+  district: 'District',
+  upazila: 'Upazila',
+  postcode: 'Postcode',
+  professionalSummary: 'Professional summary',
+};
+
+export function getLabel(canonical: CanonicalField): string {
+  if (LABELS[canonical]) return LABELS[canonical];
+  return canonical
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Applies field-specific normalization before comparing/writing a value. */
+export function normalizeValueForField(value: string, field: FieldDescriptor): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  switch (field.type) {
+    case 'date':
+      return normalizeDateForInput(trimmed) || trimmed;
+    case 'tel':
+      return trimmed.replace(/[^\d+]/g, '');
+    case 'email':
+      return trimmed.replace(/\s+/g, '');
+    case 'select': {
+      const options = (field.options || []).filter(
+        (option): option is { value: string; label: string } => !!option && typeof option === 'object',
+      );
+      const match = findMatchingOption(trimmed, options);
+      return match ? match.value : trimmed;
+    }
+    default:
+      return trimmed.replace(/\s+/g, ' ');
+  }
 }
 
 function classifyStatus(
   confidence: number,
-  canonical: string,
+  canonical: CanonicalField,
+  field: FieldDescriptor,
+  value: string,
 ): { status: 'Confirmed' | 'Needs review' | 'Skipped'; reason: string; mask: boolean } {
-  const isSensitive = isSensitiveField(canonical);
-
-  if (confidence < 0.4) {
-    return { status: 'Skipped', reason: 'Low confidence - field not filled', mask: true };
+  if (isHardSkipField(field)) {
+    return { status: 'Skipped', reason: 'Unsupported sensitive field', mask: true };
+  }
+  if (field.maxLength && value.length > field.maxLength) {
+    return { status: 'Skipped', reason: 'Value is longer than the field allows', mask: false };
+  }
+  if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    return { status: 'Skipped', reason: 'Not a valid email address', mask: false };
+  }
+  if (field.type === 'date' && !normalizeDateForInput(value)) {
+    return { status: 'Skipped', reason: 'Date could not be normalized', mask: false };
+  }
+  if (field.type === 'select' && Array.isArray(field.options) && field.options.length > 0) {
+    const options = field.options.filter(
+      (option): option is { value: string; label: string } => !!option && typeof option === 'object',
+    );
+    if (options.length && !findMatchingOption(value, options)) {
+      return { status: 'Skipped', reason: 'No matching option in this dropdown', mask: false };
+    }
   }
 
-  if (isSensitive) {
-    if (confidence >= 0.6) {
-      return {
-        status: 'Needs review',
-        reason: 'Sensitive field - requires user approval',
-        mask: true,
-      };
-    }
+  const sensitive = isSensitiveCanonical(canonical);
+  if (sensitive) {
     return {
-      status: 'Needs review',
-      reason: 'Sensitive field - low confidence',
+      status: confidence >= 0.4 ? 'Needs review' : 'Skipped',
+      reason: 'Sensitive field - requires user approval',
       mask: true,
     };
   }
-
   if (confidence >= HIGH_CONFIDENCE_THRESHOLD) {
-    return {
-      status: 'Confirmed',
-      reason: 'High-confidence match',
-      mask: false,
-    };
+    return { status: 'Confirmed', reason: 'High-confidence match', mask: false };
   }
-
   if (confidence >= 0.6) {
-    return {
-      status: 'Needs review',
-      reason: 'Medium confidence - review required',
-      mask: false,
-    };
+    return { status: 'Needs review', reason: 'Medium confidence - review required', mask: false };
   }
-
   return { status: 'Skipped', reason: 'Low confidence - field not filled', mask: false };
 }
 
-function getLabel(
-  canonical: CanonicalField,
-  profile: ProfileData,
-): string {
-  switch (canonical) {
-    case 'fullName':
-      return 'Full Name';
-    case 'nameBn':
-      return 'Name (Bangla)';
-    case 'nameEn':
-      return 'Name (English)';
-    case 'dateOfBirth':
-      return 'Date of Birth';
-    case 'gender':
-      return 'Gender';
-    case 'nationality':
-      return 'Nationality';
-    case 'email':
-      return 'Email';
-    case 'mobile':
-      return 'Mobile';
-    case 'presentAddress': {
-      const addr = profile.presentAddress || {};
-      return [
-        addr.line1,
-        addr.division,
-        addr.district,
-        addr.upazila,
-        addr.postcode,
-      ]
-        .filter((p): p is string => typeof p === 'string')
-        .join(' - ');
-    }
-    case 'permanentAddress': {
-      const addr = profile.permanentAddress || {};
-      return [
-        addr.line1,
-        addr.division,
-        addr.district,
-        addr.upazila,
-        addr.postcode,
-      ]
-        .filter((p): p is string => typeof p === 'string')
-        .join(' - ');
-    }
-    case 'division':
-      return 'Division';
-    case 'district':
-      return 'District';
-    case 'upazila':
-      return 'Upazila';
-    case 'postcode':
-      return 'Postcode';
-    case 'exam':
-      return 'Exam';
-    case 'result':
-      return 'Result';
-    case 'year':
-      return 'Passing Year';
-    case 'organization':
-      return 'Organization';
-    case 'title':
-      return 'Title';
-    case 'from':
-      return 'From';
-    case 'to':
-      return 'To';
-    case 'responsibilities':
-      return 'Responsibilities';
-    case 'reference':
-      return 'Reference';
-    default:
-      return String(canonical);
-    }
-  }
-
-function getValue(
-  canonical: CanonicalField,
-  profile: ProfileData,
-): string {
-  switch (canonical) {
-    case 'fullName':
-      return profile.fullName || '';
-    case 'nameBn':
-      return profile.nameBn || '';
-    case 'nameEn':
-      return profile.nameEn || '';
-    case 'dateOfBirth':
-      return profile.dateOfBirth || '';
-    case 'gender':
-      return profile.gender || '';
-    case 'nationality':
-      return profile.nationality || '';
-    case 'email':
-      return profile.email || '';
-    case 'mobile':
-      return profile.mobile || '';
-    case 'presentAddress': {
-      const addr = profile.presentAddress || {};
-      return [
-        addr.line1,
-        addr.division,
-        addr.district,
-        addr.upazila,
-        addr.postcode,
-      ]
-        .filter((p): p is string => typeof p === 'string')
-        .join(', ');
-    }
-    case 'permanentAddress': {
-      const addr = profile.permanentAddress || {};
-      return [
-        addr.line1,
-        addr.division,
-        addr.district,
-        addr.upazila,
-        addr.postcode,
-      ]
-        .filter((p): p is string => typeof p === 'string')
-        .join(', ');
-    }
-    case 'division':
-      return profile.division || '';
-    case 'district':
-      return profile.district || '';
-    case 'upazila':
-      return profile.upazila || '';
-    case 'postcode':
-      return profile.postcode || '';
-    case 'exam':
-      return profile.exam || '';
-    case 'result':
-      return profile.result || '';
-    case 'year':
-      return profile.year || '';
-    case 'organization':
-      return profile.organization || '';
-    case 'title':
-      return profile.title || '';
-    case 'from':
-      return profile.from || '';
-    case 'to':
-      return profile.to || '';
-    case 'responsibilities':
-      return profile.responsibilities || '';
-    case 'reference':
-      return profile.reference || '';
-    default:
-      return String(profile[canonical] || '');
-  }
-}
-
-/** Generate a fill plan from a match result and profile data */
-export function generateFillPlan(
-  result: MatchResult,
-  profile: ProfileData,
-): FillPlan {
+/** Generate a fill plan from a match result and profile data. */
+export function generateFillPlan(result: MatchResult, profile: ProfileData): FillPlan {
   const plan: FillPlanEntry[] = [];
+  const field = result.fieldDescriptor;
 
   for (const candidate of result.candidates) {
-    const classification = classifyStatus(candidate.confidence, candidate.canonical);
-    const canonical = candidate.canonical as CanonicalField;
-    const label = getLabel(canonical, profile);
-    const value = getValue(canonical, profile);
-
+    const canonical = candidate.canonical;
+    const rawValue = getValue(canonical, profile, field.recordIndex, field.recordKind);
+    if (!rawValue.trim()) continue;
+    const value = normalizeValueForField(rawValue, field);
+    if (!value) continue;
+    const classification = classifyStatus(candidate.confidence, canonical, field, value);
     plan.push({
       canonical,
-      label,
+      label: getLabel(canonical),
       value,
       status: classification.status,
       reason: classification.reason,
       mask: classification.mask,
+      confidence: candidate.confidence,
     });
   }
 
-  return plan as FillPlan;
+  return plan;
 }
 
 export function determineFillAction(plan: FillPlan): 'auto-fill' | 'preview' | 'skip' {
   const confirmed = plan.filter((entry) => entry.status === 'Confirmed');
   const skipped = plan.filter((entry) => entry.status === 'Skipped');
 
-  if (skipped.length === plan.length) return 'skip';
-
+  if (plan.length === 0 || skipped.length === plan.length) return 'skip';
   if (confirmed.length === plan.length) return 'auto-fill';
-
   return 'preview';
 }
 
-/** Get entries that require user confirmation (Needs review) */
+/** Entries that require user confirmation (Needs review). */
 export function getNeedsReviewEntries(plan: FillPlan): ReadonlyArray<FillPlanEntry> {
   return plan.filter((entry) => entry.status === 'Needs review');
 }
 
-/** Get entries that can be auto-filled (Confirmed) */
+/** Entries that can be auto-filled (Confirmed). */
 export function getConfirmedEntries(plan: FillPlan): ReadonlyArray<FillPlanEntry> {
   return plan.filter((entry) => entry.status === 'Confirmed');
 }
 
-/** Check if all fields are confirmed (no review needed) */
 export function allConfirmed(plan: FillPlan): boolean {
-  return plan.every((entry) => entry.status === 'Confirmed');
+  return plan.length > 0 && plan.every((entry) => entry.status === 'Confirmed');
 }
 
-/** Check if there are any fields needing review */
 export function hasNeedsReview(plan: FillPlan): boolean {
   return plan.some((entry) => entry.status === 'Needs review');
 }

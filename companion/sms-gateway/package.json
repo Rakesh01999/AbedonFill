@@ -1,0 +1,16 @@
+{
+  "name": "abedonfill-sms-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local SMS gateway bridging the AbedonFill Chrome extension and the Android companion app.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "start:lan": "node server.mjs --lan",
+    "dev": "node server.mjs --dev",
+    "test": "node --test"
+  }
+}

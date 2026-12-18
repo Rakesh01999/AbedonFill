@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AbedonFill SMS</string>
+    <string name="app_tagline">নিজের সিম দিয়ে আবেদনের এসএমএস পাঠান এবং AbedonFill-এ উত্তরগুলো দেখুন।</string>
+
+    <string name="privacy_title">আপনার মেসেজ ফোন ও কম্পিউটারের মধ্যেই থাকে</string>
+    <string name="privacy_text">এই অ্যাপ শুধু আপনার স্থানীয় নেটওয়ার্কে থাকা AbedonFill SMS গেটওয়ের সাথে কথা বলে। কোনো এসএমএস কোথাও আপলোড করে না। আপনি যে প্রেরকের অনুমতি দেবেন শুধু তার মেসেজ পাঠানো হয়, এবং এই অ্যাপ কখনো লগ বা সংরক্ষণ করে না।</string>
+
+    <string name="section_permissions">১. এসএমএস অনুমতি</string>
+    <string name="permissions_explanation">আপনি যে আবেদনের এসএমএস পাঠাতে বলেছেন তা পাঠাতে SEND_SMS এবং অপারেটরের উত্তর পড়তে RECEIVE_SMS দরকার। Android সব আগত এসএমএসের জন্য RECEIVE_SMS দেয়, কিন্তু এই অ্যাপ অন্য প্রেরকের মেসেজ সাথে সাথে উপেক্ষা করে। ইনবক্স পড়ার (READ_SMS) অনুমতি চাওয়া হয় না।</string>
+    <string name="permission_granted">এসএমএস অনুমতি দেওয়া হয়েছে।</string>
+    <string name="permission_missing">এসএমএস অনুমতি এখনও দেওয়া হয়নি।</string>
+    <string name="permission_needed_first">আগে এসএমএস অনুমতি দিন।</string>
+    <string name="grant_permissions">এসএমএস অনুমতি দিন</string>
+
+    <string name="section_pairing">২. AbedonFill-এর সাথে পেয়ার করুন</string>
+    <string name="pairing_explanation">কম্পিউটারে AbedonFill → SMS Sync খুলে পেয়ারিং QR তৈরি করুন এবং এখানে স্ক্যান করুন। কোড পাঁচ মিনিট পর মেয়াদোত্তীর্ণ হয় এবং একবারই কাজ করে। পেয়ারিং গোপন কোডের বদলে একটি ডিভাইস টোকেন তৈরি হয় যা এই ফোনে এনক্রিপ্টেডভাবে সংরক্ষিত থাকে।</string>
+    <string name="scan_qr">পেয়ারিং QR স্ক্যান</string>
+    <string name="scan_prompt">AbedonFill পেয়ারিং QR স্ক্যান করুন</string>
+    <string name="or_enter_manually">অথবা তথ্য হাতে লিখুন</string>
+    <string name="server_url_hint">গেটওয়ে URL (যেমন http://192.168.1.10:8787)</string>
+    <string name="pairing_token_hint">পেয়ারিং টোকেন</string>
+    <string name="pair_button">ফোন পেয়ার করুন</string>
+    <string name="pairing_paired">ফোন পেয়ার করা আছে।</string>
+    <string name="pairing_not_paired">ফোন পেয়ার করা নেই।</string>
+    <string name="pairing_scanned">QR স্ক্যান হয়েছে। চালিয়ে যেতে “ফোন পেয়ার করুন” চাপুন।</string>
+    <string name="pairing_invalid_qr">এটি AbedonFill পেয়ারিং QR নয়।</string>
+    <string name="pairing_url_invalid">http:// বা https:// দিয়ে শুরু হয় এমন গেটওয়ে URL দিন।</string>
+    <string name="pairing_token_missing">পেয়ারিং টোকেন লিখুন।</string>
+    <string name="pairing_in_progress">পেয়ার হচ্ছে…</string>
+    <string name="pairing_success">সফলভাবে পেয়ার হয়েছে।</string>
+    <string name="pairing_failed">পেয়ার ব্যর্থ: %1$s</string>
+    <string name="pairing_removed">ফোন আনপেয়ার হয়েছে এবং ডিভাইস টোকেন মুছে ফেলা হয়েছে।</string>
+
+    <string name="section_sync">৩. এসএমএস সিঙ্ক</string>
+    <string name="sync_explanation">সিঙ্ক নিজে চালু করুন। এরপর অ্যাপ কয়েক সেকেন্ড পরপর অপেক্ষমাণ এসএমএস খুঁজে এই ফোনের সিম দিয়ে পাঠায় (স্বাভাবিক এসএমএস চার্জ প্রযোজ্য)। যখন খুশি বন্ধ করুন; আপনি চালু না করলে পটভূমিতে কিছুই চলে না।</string>
+    <string name="allowed_sender_hint">শুধু এই প্রেরকের এসএমএস পাঠানো হবে (ডিফল্ট 16222)</string>
+    <string name="start_sync">এসএমএস সিঙ্ক শুরু</string>
+    <string name="stop_sync">এসএমএস সিঙ্ক বন্ধ</string>
+    <string name="sync_running">এসএমএস সিঙ্ক চলছে।</string>
+    <string name="sync_stopped">এসএমএস সিঙ্ক বন্ধ আছে।</string>
+    <string name="unpair_button">আনপেয়ার করে ডিভাইস টোকেন মুছুন</string>
+
+    <string name="notification_channel">এসএমএস সিঙ্ক</string>
+    <string name="notification_channel_desc">ফোন AbedonFill গেটওয়ের সাথে যুক্ত থাকাকালীন দেখানো হয়।</string>
+    <string name="notification_title">AbedonFill এসএমএস সিঙ্ক</string>
+    <string name="notification_text">আবেদনের এসএমএস খোঁজা হচ্ছে…</string>
+
+    <string name="footer_note">এই অ্যাপটি ব্যক্তিগতভাবে ইনস্টল করার জন্য। Google Play SEND_SMS/RECEIVE_SMS সীমাবদ্ধ করে; নিজের ফোনে সরাসরি ইনস্টল করাই লক্ষ্য। বিশ্বস্ত ওয়াই-ফাই ব্যবহার করুন: স্থানীয় গেটওয়ে HTTP ব্যবহার করে।</string>
+</resources>

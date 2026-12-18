@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AbedonFill SMS</string>
+    <string name="app_tagline">Send application SMS with your own SIM and review the replies in AbedonFill.</string>
+
+    <string name="privacy_title">Your messages stay between your phone and your computer</string>
+    <string name="privacy_text">This app talks only to the AbedonFill SMS gateway on your local network. It does not upload SMS anywhere. Only messages from the sender you allow are forwarded, and they are never logged or stored by this app.</string>
+
+    <string name="section_permissions">1. SMS permissions</string>
+    <string name="permissions_explanation">AbedonFill needs SEND_SMS to send the application message you queued, and RECEIVE_SMS to read the reply from your operator. Android grants RECEIVE_SMS for all incoming messages, but this app immediately ignores anything from other senders. No inbox access (READ_SMS) is requested.</string>
+    <string name="permission_granted">SMS permissions granted.</string>
+    <string name="permission_missing">SMS permissions not granted yet.</string>
+    <string name="permission_needed_first">Grant SMS permissions first.</string>
+    <string name="grant_permissions">Grant SMS permissions</string>
+
+    <string name="section_pairing">2. Pair with AbedonFill</string>
+    <string name="pairing_explanation">Open AbedonFill → SMS Sync on your computer, create a pairing QR code, and scan it here. The code expires after five minutes and works once. The pairing secret is replaced by a device token that is stored encrypted on this phone.</string>
+    <string name="scan_qr">Scan pairing QR</string>
+    <string name="scan_prompt">Scan the AbedonFill pairing QR</string>
+    <string name="or_enter_manually">Or enter the details manually</string>
+    <string name="server_url_hint">Gateway URL (e.g. http://192.168.1.10:8787)</string>
+    <string name="pairing_token_hint">Pairing token</string>
+    <string name="pair_button">Pair phone</string>
+    <string name="pairing_paired">Phone is paired.</string>
+    <string name="pairing_not_paired">Phone is not paired.</string>
+    <string name="pairing_scanned">QR scanned. Press “Pair phone” to continue.</string>
+    <string name="pairing_invalid_qr">This is not an AbedonFill pairing QR.</string>
+    <string name="pairing_url_invalid">Enter a gateway URL starting with http:// or https://.</string>
+    <string name="pairing_token_missing">Enter the pairing token.</string>
+    <string name="pairing_in_progress">Pairing…</string>
+    <string name="pairing_success">Paired successfully.</string>
+    <string name="pairing_failed">Pairing failed: %1$s</string>
+    <string name="pairing_removed">Phone unpaired and device token deleted.</string>
+
+    <string name="section_sync">3. SMS sync</string>
+    <string name="sync_explanation">Start sync explicitly. The app then checks for queued SMS every few seconds and sends them with this phone’s SIM (standard SMS charges apply). Stop it any time; no sync runs in the background unless you started it.</string>
+    <string name="allowed_sender_hint">Only forward SMS from this sender (default 16222)</string>
+    <string name="start_sync">Start SMS sync</string>
+    <string name="stop_sync">Stop SMS sync</string>
+    <string name="sync_running">SMS sync is running.</string>
+    <string name="sync_stopped">SMS sync is stopped.</string>
+    <string name="unpair_button">Unpair and delete device token</string>
+
+    <string name="notification_channel">SMS sync</string>
+    <string name="notification_channel_desc">Shown while the phone is connected to the AbedonFill gateway.</string>
+    <string name="notification_title">AbedonFill SMS sync</string>
+    <string name="notification_text">Checking for application SMS…</string>
+
+    <string name="footer_note">Distribute this app privately. Google Play restricts SEND_SMS/RECEIVE_SMS; sideloading on your own phone is intended. Use a trusted Wi-Fi network: the local gateway uses HTTP.</string>
+</resources>

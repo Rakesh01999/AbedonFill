@@ -503,12 +503,3 @@ export async function executeFillPlan(
   };
 }
 
-export async function executeAutofill(
-  tabId: number,
-  domain: string,
-  fields: any[],
-  profileId?: string,
-): Promise<FillOutcome> {
-  const { fillPlan, action } = await requestFillPlan(domain, fields, profileId);
-  return executeFillPlan(tabId, fillPlan, profileId, action);
-}

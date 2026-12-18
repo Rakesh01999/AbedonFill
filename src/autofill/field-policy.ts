@@ -52,11 +52,6 @@ export function isHardSkipField(field: FieldDescriptor): boolean {
   return false;
 }
 
-/** Fields that can never accept a text value from a fill plan. */
-export function isWritableFieldType(type: string): boolean {
-  return !['file', 'hidden', 'submit', 'button', 'reset', 'image', 'password'].includes(type);
-}
-
 export function normalizeOptionText(value: string): string {
   return value
     .toLowerCase()

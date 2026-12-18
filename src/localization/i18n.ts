@@ -38,10 +38,6 @@ function ensureStorageListener(): void {
   });
 }
 
-export function getLanguage(): Language {
-  return currentLanguage;
-}
-
 export async function setLanguage(lang: Language): Promise<void> {
   currentLanguage = lang;
   await chrome.storage.local.set({ language: lang });
@@ -1036,9 +1032,3 @@ export function translatef(key: string, ...args: string[]): string {
   return translate(key).replace(/\{(\d+)\}/g, (_, i) => args[Number(i)] ?? `{${i}}`);
 }
 
-export function getAvailableLanguages(): { code: Language; name: string; nativeName: string }[] {
-  return [
-    { code: 'en', name: 'English', nativeName: 'English' },
-    { code: 'bn', name: 'Bangla', nativeName: 'বাংলা' },
-  ];
-}

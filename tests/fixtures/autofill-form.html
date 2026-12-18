@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AbedonFill autofill fixture</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 24px auto; color: #1F2937; }
+    label { display: block; margin-top: 10px; font-weight: 600; font-size: 13px; }
+    input, select, textarea { width: 100%; padding: 7px; margin-top: 3px; border: 1px solid #CBD5E1; border-radius: 6px; }
+    fieldset { margin-top: 10px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row input { width: auto; }
+  </style>
+</head>
+<body>
+  <h1>Sample job application</h1>
+  <p>Fixture used by automated tests. The form is never submitted.</p>
+  <form id="application" onsubmit="window.__submitted = true; return false;">
+    <label for="fullName">Full name</label>
+    <input id="fullName" name="fullName" type="text" placeholder="Your name" />
+
+    <label for="email">Email address</label>
+    <input id="email" name="email" type="email" placeholder="you@example.com" />
+
+    <label for="phone">Mobile number</label>
+    <input id="phone" name="phone" type="tel" />
+
+    <label for="dob">Date of birth</label>
+    <input id="dob" name="dob" type="date" />
+
+    <label for="address">Present address</label>
+    <textarea id="address" name="address" rows="2"></textarea>
+
+    <label for="district">District</label>
+    <select id="district" name="district">
+      <option value="">Select district</option>
+      <option value="dhaka">Dhaka</option>
+      <option value="khulna">Khulna</option>
+    </select>
+
+    <fieldset>
+      <legend>Gender</legend>
+      <label class="row"><input type="radio" name="gender" value="Male" /> Male</label>
+      <label class="row"><input type="radio" name="gender" value="Female" /> Female</label>
+    </fieldset>
+
+    <label class="row"><input type="checkbox" name="updates" value="yes" /> Send me job updates</label>
+
+    <label for="summary">Professional summary</label>
+    <textarea id="summary" name="summary" rows="2"></textarea>
+
+    <label for="reactEmail">Email address (React controlled)</label>
+    <input id="reactEmail" name="reactEmail" type="email" />
+    <div id="reactState" style="font-size:12px;color:#166534"></div>
+
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" />
+
+    <label for="captcha">CAPTCHA code</label>
+    <input id="captcha" name="captcha" type="text" />
+
+    <div id="shadow-host"></div>
+
+    <h2 style="font-size: 15px; margin-top: 16px">Embedded iframe form</h2>
+    <iframe id="frame" src="autofill-frame.html" title="Embedded form" style="width:100%;height:190px;border:1px solid #CBD5E1;border-radius:8px"></iframe>
+
+    <div id="dynamic-slot"></div>
+
+    <button type="submit" id="submit">Submit application</button>
+  </form>
+  <script>
+    window.__submitted = false;
+    const host = document.getElementById('shadow-host');
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<label>Passport number<input name="passport" type="text" /></label>';
+
+    // A field rendered after load: inspection must see it once it exists.
+    setTimeout(() => {
+      document.getElementById('dynamic-slot').innerHTML =
+        '<label for="dynamicEmail">Backup email</label><input id="dynamicEmail" name="dynamicEmail" type="email" />';
+    }, 700);
+
+    // Mimic React's controlled-input value tracker: a direct `input.value =`
+    // assignment updates the tracker, so the input event is ignored. Only the
+    // native prototype setter (used by the writer) leaves the tracker stale,
+    // which makes the framework see the change.
+    const reactInput = document.getElementById('reactEmail');
+    const nativeDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    let tracker = '';
+    Object.defineProperty(reactInput, 'value', {
+      configurable: true,
+      get() { return nativeDescriptor.get.call(this); },
+      set(value) { tracker = String(value); nativeDescriptor.set.call(this, value); },
+    });
+    reactInput.addEventListener('input', () => {
+      const current = nativeDescriptor.get.call(reactInput);
+      if (current !== tracker) {
+        tracker = current;
+        document.getElementById('reactState').textContent = current;
+      }
+    });
+  </script>
+</body>
+</html>

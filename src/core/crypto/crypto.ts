@@ -149,10 +149,8 @@ export async function encryptString(
     encoder.encode(plaintext),
   );
 
-  const encryptedBlob = btoa(
-    String.fromCharCode(...new Uint8Array(ciphertext)),
-  );
-  const ivB64 = btoa(String.fromCharCode(...iv));
+  const encryptedBlob = bytesToBase64(ciphertext);
+  const ivB64 = bytesToBase64(iv);
 
   return { encryptedBlob, iv: ivB64 };
 }
@@ -205,10 +203,24 @@ export async function importDataKey(raw: ArrayBuffer | Uint8Array): Promise<Cryp
   return crypto.subtle.importKey('raw', bytes.buffer, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
+/** Convert bytes to a binary string in bounded chunks.
+ *  `String.fromCharCode(...bytes)` overflows the call stack for large inputs
+ *  (V8 caps the number of arguments well below a document-sized buffer),
+ *  which broke encryption of documents larger than ~50 KB.
+ */
+function bytesToBinaryString(bytes: Uint8Array): string {
+  const CHUNK_SIZE = 0x8000; // 32 KB: far below the engine's argument limit
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return binary;
+}
+
 /** Base64-encode raw key bytes (used only in memory while wrapping). */
 export function bytesToBase64(bytes: ArrayBuffer | Uint8Array): string {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  return btoa(String.fromCharCode(...arr));
+  return btoa(bytesToBinaryString(arr));
 }
 
 /** Decode base64 raw key bytes. */

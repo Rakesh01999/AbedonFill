@@ -20,9 +20,8 @@ import {
 import { translate, translatef, useLanguage } from '@/localization/i18n';
 
 /**
- * Popup UI — Select Profile → Inspect Current Page → Review → Autofill.
- * All strings live in `T` so Bangla localization can be wired in one place
- * (the i18n catalog is not yet connected to this popup — do not claim otherwise).
+ * Popup UI — Select Profile → Inspect → Review → Autofill.
+ * All user-facing strings come from localization/i18n.ts (single catalog).
  */
 
 const ACTIVE_PROFILE_KEY = 'activeProfileId';
@@ -39,7 +38,6 @@ const I = {
   eye: (<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>),
   eyeOff: (<><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a2.13 2.13 0 0 1 1.72-1.1" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><path d="M1 1l22 22" /></>),
   search: (<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>),
-  scan: (<><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><circle cx="12" cy="12" r="3" /></>),
   wand: (<><path d="M9.9 3.1 11 5.5l2.4 1.1-2.4 1.1L9.9 10 8.8 7.7 6.4 6.6 8.8 5.5z" /><path d="M18.4 11.9l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" /><path d="M5 15.5l.5 1.1 1.1.5-1.1.5L5 18.7l-.5-1.1-1.1-.5 1.1-.5z" /><path d="M14.5 19.5 12 22" /></>),
   user: (<><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>),
   panel: (<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></>),
@@ -49,20 +47,6 @@ const I = {
   briefcase: (<><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /></>),
   settings: (<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l-.22-.38a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>),
 };
-
-interface InspectedState {
-  tabId: number;
-  domain: string;
-  plan: any[];
-  action: string;
-}
-
-const chipClass = (status: string) =>
-  status === 'Confirmed' ? 'chip chip--ready' : status === 'Needs review' ? 'chip chip--review' : 'chip chip--skipped';
-const chipText = (status: string) =>
-  status === 'Confirmed' ? translate('popup.chipReady') : status === 'Needs review' ? translate('popup.chipReview') : translate('popup.chipSkipped');
-const rowClass = (status: string) =>
-  `review-row ${status === 'Confirmed' ? 'review-row--ready' : status === 'Needs review' ? 'review-row--review' : 'review-row--skipped'}`;
 
 export const Popup: React.FC = () => {
   const [, langReady] = useLanguage();
@@ -77,8 +61,6 @@ export const Popup: React.FC = () => {
   const [profiles, setProfiles] = React.useState<ProfileSummary[]>([]);
   const [query, setQuery] = React.useState('');
   const [activeId, setActiveId] = React.useState('');
-  const [inspected, setInspected] = React.useState<InspectedState | null>(null);
-  const [approved, setApproved] = React.useState<number[]>([]);
   const [success, setSuccess] = React.useState('');
   const [appCount, setAppCount] = React.useState(0);
 
@@ -107,8 +89,6 @@ export const Popup: React.FC = () => {
     const unsubscribe = onVaultLockBroadcast((isUnlocked, reason) => {
       if (!isUnlocked) {
         setUnlocked(false);
-        setInspected(null);
-        setApproved([]);
         setSuccess('');
         setProfiles([]);
         if (reason === 'auto') {
@@ -121,12 +101,6 @@ export const Popup: React.FC = () => {
       unsubscribe();
     };
   }, []);
-
-  const resetInspection = () => {
-    setInspected(null);
-    setApproved([]);
-    setSuccess('');
-  };
 
   const handleUnlock = async () => {
     setError('');
@@ -148,17 +122,18 @@ export const Popup: React.FC = () => {
     await lockVault();
     setUnlocked(false);
     setProfiles([]);
-    resetInspection();
+    setSuccess('');
     setError('');
   };
 
   const handleProfileChange = async (id: string) => {
     setActiveId(id);
-    resetInspection();
+    setSuccess('');
     await chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: id });
   };
 
-  const handleInspect = async () => {
+  /** One click: inspect, match, fill every confident eligible field, report. */
+  const handleAutofill = async () => {
     setError('');
     setSuccess('');
     setBusy(true);
@@ -166,40 +141,41 @@ export const Popup: React.FC = () => {
       const tab = await getActiveTab();
       if (!tab.id) throw new Error(translate('popup.errNoTab'));
       await ensureHostPermissionForUrl(tab.url);
-      setStatusHint(translate('popup.inspecting'));
       const fields = await inspectTab(tab.id);
       if (!fields.length) {
-        resetInspection();
         setError(translate('popup.noFields'));
         return;
       }
-      setStatusHint(translate('popup.buildingPlan'));
-      const domain = (() => { try { return tab.url ? new URL(tab.url).hostname : ''; } catch { return ''; } })();
-      const { fillPlan, action } = await requestFillPlan(domain, fields, activeId || undefined);
-      setInspected({ tabId: tab.id, domain, plan: fillPlan, action });
-      setApproved([]);
-    } catch (e) {
-      setError(friendlyError(e));
-    } finally {
-      setBusy(false);
-      setStatusHint('');
-    }
-  };
+      let domain = '';
+      try {
+        domain = tab.url ? new URL(tab.url).hostname : '';
+      } catch {
+        domain = '';
+      }
+      const result = await requestFillPlan(domain, fields, activeId || undefined);
+      if (result.fillPlan.length === 0) {
+        setError(translate('popup.noMatches'));
+        return;
+      }
 
-  const [statusHint, setStatusHint] = React.useState('');
-
-  const handleFill = async () => {
-    if (!inspected) return;
-    setError('');
-    setBusy(true);
-    try {
-      const entries = inspected.plan.map((e: any, i: number) =>
-        e.status === 'Needs review' && approved.includes(i) ? { ...e, status: 'Confirmed' } : e,
+      // One-click policy: fill everything already Confirmed plus high-confidence
+      // sensitive matches (>= 0.8). Medium-confidence guesses stay unfilled.
+      const entries = result.fillPlan.map((entry: any) =>
+        entry.status === 'Needs review' && Number(entry.confidence) >= 0.8
+          ? { ...entry, status: 'Confirmed' }
+          : entry,
       );
-      const outcome = await executeFillPlan(inspected.tabId, entries, activeId || undefined, inspected.action);
-      const stillReview = entries.filter((e: any) => e.status === 'Needs review').length;
-      resetInspection();
-      setSuccess(translatef('popup.doneSummary', String(outcome.filled), String(outcome.total)) + (stillReview > 0 ? translatef('popup.doneReviewLeft', String(stillReview)) : ''));
+      const fillable = entries.filter((entry: any) => entry.status === 'Confirmed').length;
+      if (fillable === 0) {
+        setError(translate('popup.nothingConfident'));
+        return;
+      }
+
+      const outcome = await executeFillPlan(tab.id, entries, activeId || undefined, result.action);
+      const left = entries.length - fillable;
+      setSuccess(
+        translatef('popup.oneClickDone', String(outcome.filled), String(left), String(outcome.failed)),
+      );
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -261,15 +237,6 @@ export const Popup: React.FC = () => {
     const q = query.trim().toLowerCase();
     return !q || p.label.toLowerCase().includes(q) || p.fullName.toLowerCase().includes(q) || p.mobile.includes(q);
   });
-
-  const counts = React.useMemo(() => {
-    const plan = inspected?.plan ?? [];
-    return {
-      ready: plan.filter((e: any) => e.status === 'Confirmed').length,
-      review: plan.filter((e: any) => e.status === 'Needs review').length,
-      skipped: plan.filter((e: any) => e.status === 'Skipped').length,
-    };
-  }, [inspected]);
 
   if (initialized === null || !langReady) {
     return (
@@ -363,10 +330,10 @@ export const Popup: React.FC = () => {
         </p>
       )}
 
-      {/* Step 1 — Profile */}
+      {/* Profile */}
       <section className="popup__section" aria-labelledby="profile-heading">
-        <h2 id="profile-heading" className={`section-title${inspected ? ' section-title--done' : ''}`}>
-          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '1'}</span> {translate('popup.stepProfile')}
+        <h2 id="profile-heading" className="section-title">
+          <Icon path={I.user} className="icon--sm" /> {translate('popup.stepProfile')}
         </h2>
         {profiles.length === 0 ? (
           <div className="empty-card">
@@ -408,69 +375,22 @@ export const Popup: React.FC = () => {
         )}
       </section>
 
-      {/* Step 2 — Inspect */}
-      <section className="popup__section" aria-labelledby="inspect-heading">
-        <h2 id="inspect-heading" className={`section-title${inspected ? ' section-title--done' : ''}`}>
-          <span className="step-num" aria-hidden="true">{inspected ? '✓' : '2'}</span> {translate('popup.stepInspect')}
+      {/* One-click autofill */}
+      <section className="popup__section" aria-labelledby="autofill-heading">
+        <h2 id="autofill-heading" className="section-title">
+          <Icon path={I.wand} className="icon--sm" /> {translate('popup.autofillTitle')}
         </h2>
         <button
           type="button"
-          className="btn btn--secondary"
-          onClick={handleInspect}
+          className="btn btn--primary"
+          onClick={handleAutofill}
           disabled={busy || profiles.length === 0}
         >
-          {busy && !inspected ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.scan} />}
-          {inspected ? translate('popup.inspectAgain') : translate('popup.inspectButton')}
+          {busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.wand} className="icon--sm" />}
+          {busy ? translate('popup.autofilling') : translate('popup.autofillButton')}
         </button>
-        {!inspected && <p className="hint">{translate('popup.inspectHint')}</p>}
-        {statusHint && <p className="hint" role="status" aria-live="polite">{statusHint}</p>}
+        <p className="hint">{translate('popup.oneClickHint')}</p>
       </section>
-
-      {/* Step 3 — Review & fill */}
-      {inspected && (
-        <section className="popup__section" aria-labelledby="review-heading">
-          <h2 id="review-heading" className="section-title">
-            <span className="step-num" aria-hidden="true">3</span> {translate('popup.stepReview')}
-          </h2>
-          {inspected.plan.length === 0 ? (
-            <p className="hint">{translate('popup.noMatches')}</p>
-          ) : (
-            <>
-              <p className="review-summary">{translatef('popup.summaryLine', String(counts.ready), String(counts.review), String(counts.skipped))}</p>
-              <ul className="review-list">
-                {inspected.plan.map((e: any, i: number) => (
-                  <li key={i} className={rowClass(e.status)}>
-                    <span className="review-row__label" title={e.descriptor?.label || e.label || e.canonical}>
-                      {e.descriptor?.label || e.label || e.canonical}
-                    </span>
-                    {e.status === 'Needs review' && (
-                      <label className="approve-label" htmlFor={`approve-${i}`}>
-                        <input
-                          id={`approve-${i}`}
-                          type="checkbox"
-                          checked={approved.includes(i)}
-                          onChange={(ev) =>
-                            setApproved((prev) =>
-                              ev.target.checked ? [...prev, i] : prev.filter((x) => x !== i),
-                            )
-                          }
-                        />
-                        {translate('popup.approveLabel')}
-                      </label>
-                    )}
-                    <span className={chipClass(e.status)}>{chipText(e.status)}</span>
-                  </li>
-                ))}
-              </ul>
-              {counts.review > 0 && <p className="hint">{translate('popup.reviewHint')}</p>}
-              <button type="button" className="btn btn--primary" onClick={handleFill} disabled={busy}>
-                {busy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.wand} className="icon--sm" />}
-                {busy ? translate('popup.filling') : translate('popup.fillButton')}
-              </button>
-            </>
-          )}
-        </section>
-      )}
 
       {/* Application tracker */}
       <section className="popup__section" aria-labelledby="apps-heading">
@@ -506,7 +426,9 @@ export const Popup: React.FC = () => {
 function friendlyError(e: unknown): string {
   const msg = (e as Error)?.message || String(e);
   if (/permission/i.test(msg)) return translate('popup.errPermission');
-  if (/Cannot access|No active tab|Cannot run on/.test(msg)) return translate('popup.errOpenForm');
+  if (/Cannot access|No active tab|Cannot run on|browser or extension pages/i.test(msg)) {
+    return translate('popup.errRestrictedPage');
+  }
   return msg;
 }
 

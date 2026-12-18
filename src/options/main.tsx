@@ -43,6 +43,7 @@ import {
 import { initializeLanguage, setLanguage, translate, translatef, useLanguage, type Language } from '@/localization/i18n';
 import { APPLICATION_STATUSES } from '@/core/vault/canonical-schema';
 import { isSafeHttpUrl, safeFileSlug, MAX_TRANSFER_JSON_BYTES } from '@/core/transfer/common';
+import { clearedApplicationFilters, filterApplications, hasActiveApplicationFilters } from '@/options/application-filters';
 import { CvImportError, importCvPdf, type CvImportResult, type CvWarningCode } from '@/core/cv-import';
 import { SAMPLE_LABEL_PREFIX, SAMPLE_PROFILES, isSampleProfileData } from '@/core/sample-data';
 import { SmsSyncPage } from '@/options/sms-sync';
@@ -2567,33 +2568,19 @@ const Options: React.FC = () => {
   };
 
   const renderApplications = () => {
-    const q = appQuery.trim().toLowerCase();
-    const filtered = apps.filter((a) => {
-      if (appFilter !== 'all' && a.status !== appFilter) return false;
-      if (!q) return true;
-      return [
-        a.company, a.role, a.location, a.source, a.department, a.notes,
-        a.contact, a.contactPerson, a.contactEmail, a.contactPhone,
-      ].filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
-    const emptyLast = (a?: string, b?: string, dir: 1 | -1 = 1) => {
-      if (!a && !b) return 0;
-      if (!a) return 1;
-      if (!b) return -1;
-      return a.localeCompare(b) * dir;
-    };
-    const sorted = [...filtered].sort((a, b) => {
-      switch (appSort) {
-        case 'applied-desc': return emptyLast(b.appliedAt, a.appliedAt);
-        case 'deadline-asc': return emptyLast(a.deadline, b.deadline);
-        case 'company-asc': return emptyLast(a.company.toLowerCase(), b.company.toLowerCase());
-        default: return emptyLast(b.updatedAt, a.updatedAt);
-      }
-    });
+    const filters = { query: appQuery, status: appFilter, sort: appSort };
+    const sorted = filterApplications(apps, filters);
     const counts = APPLICATION_STATUSES.reduce<Record<string, number>>((acc, s) => {
       acc[s] = apps.filter((a) => a.status === s).length;
       return acc;
     }, {});
+    const filtersActive = hasActiveApplicationFilters(filters);
+    const clearFilters = () => {
+      const next = clearedApplicationFilters();
+      setAppQuery(next.query);
+      setAppFilter(next.status);
+      setAppSort(next.sort);
+    };
 
     return (
       <div className="main-inner">
@@ -2705,7 +2692,38 @@ const Options: React.FC = () => {
               <option value="deadline-asc">{translate('app.sortDeadline')}</option>
               <option value="company-asc">{translate('app.sortCompany')}</option>
             </select>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={clearFilters}
+              disabled={!filtersActive}
+            >
+              <Icon path={I.x} className="icon--sm" />{translate('app.clearFilters')}
+            </button>
           </div>
+
+          {filtersActive && (
+            <div className="filter-chips" role="group" aria-label={translate('app.activeFilters')}>
+              {appQuery.trim() && (
+                <button type="button" className="filter-chip" onClick={() => setAppQuery('')}>
+                  {translatef('app.searchChip', appQuery.trim())}
+                  <Icon path={I.x} className="icon--sm" />
+                </button>
+              )}
+              {appFilter !== 'all' && (
+                <button type="button" className="filter-chip" onClick={() => setAppFilter('all')}>
+                  {translate(appStatusKey(appFilter))}
+                  <Icon path={I.x} className="icon--sm" />
+                </button>
+              )}
+              {appSort !== 'updated-desc' && (
+                <button type="button" className="filter-chip" onClick={() => setAppSort('updated-desc')}>
+                  {translate('app.sortChip')}
+                  <Icon path={I.x} className="icon--sm" />
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="status-summary" role="group" aria-label={translate('app.summaryAria')}>
             <button type="button" className={`status-pill${appFilter === 'all' ? ' status-pill--active' : ''}`} onClick={() => setAppFilter('all')}>
@@ -2760,7 +2778,16 @@ const Options: React.FC = () => {
               </div>
             )
           ) : sorted.length === 0 ? (
-            <p className="hint">{translate('app.noMatch')}</p>
+            <div className="profiles-empty" style={{ padding: '22px 12px' }}>
+              <span className="profiles-empty__icon" aria-hidden="true"><Icon path={I.search} className="icon--lg" /></span>
+              <h2 className="card-title" style={{ margin: 0 }}>{translate('app.emptyFilteredTitle')}</h2>
+              <p className="card-sub" style={{ maxWidth: 420, margin: 0 }}>{translate('app.emptyFilteredText')}</p>
+              {filtersActive && (
+                <button type="button" className="btn btn--primary btn--sm" onClick={clearFilters}>
+                  {translate('app.clearFilters')}
+                </button>
+              )}
+            </div>
           ) : (
             <div className="table-wrap">
               <table className="data">
@@ -2888,6 +2915,16 @@ const Options: React.FC = () => {
         <div className="btn-row" style={{ marginTop: 12 }}>
           <button type="button" className="btn btn--secondary" onClick={openSidePanel}><Icon path={I.panel} className="icon--sm" />{translate('af.openSidePanel')}</button>
           <button type="button" className="btn btn--secondary" onClick={() => go('profiles')}>{translate('af.manageProfiles')}</button>
+        </div>
+      </div>
+      <div className="card">
+        <h2 className="card-title">{translate('af.compatTitle')}</h2>
+        <div className="stack">
+          <div className="doc-row"><span className="tag tag--ok">{translate('af.compatGenericTag')}</span><span>{translate('af.compatGeneric')}</span></div>
+          <div className="doc-row"><span className="tag tag--ok">{translate('af.compatEnhancedTag')}</span><span>{translate('af.compatEnhanced')}</span></div>
+          <div className="doc-row"><span className="tag tag--warn">{translate('af.compatPartialTag')}</span><span>{translate('af.compatPartial')}</span></div>
+          <div className="doc-row"><span className="tag tag--danger">{translate('af.compatRestrictedTag')}</span><span>{translate('af.compatRestricted')}</span></div>
+          <div className="doc-row"><span className="tag tag--muted">{translate('af.compatUnsupportedTag')}</span><span>{translate('af.compatUnsupported')}</span></div>
         </div>
       </div>
     </div>

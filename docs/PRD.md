@@ -820,6 +820,12 @@ Real NID, passport, phone number, personal address, or real applicant documents 
 - `CONTRIBUTING.md` — setup, coding standards, tests, PR process.
 - `LICENSE` and `THIRD-PARTY-NOTICES` — open-source compliance.
 
+> **Consolidation note (2026-12-18):** the maintained documentation set is now
+> `README.md`, `PRD.md`, `ARCHITECTURE.md`, `SECURITY.md`, `DEVELOPMENT.md`,
+> `TASKS.md` and `PRIVACY.md`. Backup/restore, supported-site and companion
+> details live inside `ARCHITECTURE.md`, `SECURITY.md` and the companion
+> READMEs rather than as separate documents.
+
 ### 20.3 Release Strategy
 
 Beta distribution can begin with a public GitHub repository and a versioned release package. Publishing to the Chrome Web Store is optional; the possible one-time developer registration fee must be disclosed up front. Developer Mode installation is comparatively complex for ordinary users, so a store listing may later offer a usability benefit for a non-technical audience, at the cost of the zero-cash constraint.

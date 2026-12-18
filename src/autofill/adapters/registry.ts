@@ -35,6 +35,7 @@ function initializeAdapters(): void {
   registerAdapter(teletalkAdapter, [
     'teletalk.gov.bd',
     'www.teletalk.gov.bd',
+    'teletalk.com.bd',
   ]);
 }
 

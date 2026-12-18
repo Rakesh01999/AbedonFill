@@ -45,6 +45,7 @@ export interface BaseAdapter {
   enhanceMatchCandidate(
     candidate: MatchCandidate,
     profileData: Record<string, any>,
+    descriptor?: FieldDescriptor,
   ): MatchCandidate;
 
   /** Site-specific field injection */
@@ -52,4 +53,11 @@ export interface BaseAdapter {
     descriptor: FieldDescriptor,
     value: string,
   ): Promise<boolean>;
+
+  /** Optional site-specific normalization of a planned value. */
+  normalizeFillValue?(
+    descriptor: FieldDescriptor,
+    canonical: string,
+    value: string,
+  ): string;
 }

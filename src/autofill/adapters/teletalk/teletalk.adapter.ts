@@ -1,17 +1,19 @@
 import { BaseAdapter, AdapterSupportStatus, AdapterCapabilities } from '@/autofill/adapters/adapter';
 import { MatchCandidate } from '@/autofill/matching/matcher';
 import { FieldDescriptor } from '@/autofill/detection/inspector';
+import { TELETALK_SELECT_GATES, resolveTeletalkFieldKey } from './teletalk-mapping';
 
-/** Teletalk adapter - supports Teletalk.gov.bd government job application forms */
+/** Teletalk adapter - supports Teletalk government job application forms */
 export class TeletalkAdapter implements BaseAdapter {
   /** @internal */
   private readonly supportStatus: AdapterSupportStatus = 'supported';
   /** @internal */
-  private readonly version: string = '1.0.0';
+  private readonly version: string = '1.1.0';
   /** @internal */
   private readonly domains: ReadonlyArray<string> = [
     'teletalk.gov.bd',
     'www.teletalk.gov.bd',
+    'teletalk.com.bd',
   ];
 
   getSupportStatus(): AdapterSupportStatus {
@@ -40,58 +42,42 @@ export class TeletalkAdapter implements BaseAdapter {
   enhanceMatchCandidate(
     candidate: MatchCandidate,
     _profileData: Record<string, any>,
+    descriptor?: FieldDescriptor,
   ): MatchCandidate {
-    // Teletalk-specific: check if the canonical field is a known Teletalk target
-    // and enhance the alias with Teletalk-relevant information
-    const canonicalLower = candidate.canonical.toLowerCase();
+    if (!descriptor) return candidate;
 
-    // Personal fields Teletalk mapping
-    const teletalkPersonalAliases: Record<string, string> = {
-      fullName: 'full_name',
-      nameBn: 'নাম',
-      nameEn: 'english name',
-      dateOfBirth: 'dob',
-      nidNo: 'nid_no',
-      mobile: 'mobile',
-      email: 'email',
-      gender: 'gender',
-      nationality: 'nationality',
-      presentAddress: 'present_address',
-      permanentAddress: 'permanent_address',
-      division: 'division',
-      district: 'district',
-      upazila: 'upazila',
-      postcode: 'postcode',
+    // Yes/No gate selects (NID / birth registration / passport) must map to a
+    // boolean, not to the identity number itself; the number lives in a detail
+    // input that the gate reveals.
+    const gateKey = descriptor.name || descriptor.domId || '';
+    const gate = descriptor.type === 'select' ? TELETALK_SELECT_GATES[gateKey] : undefined;
+    const exact = gate || resolveTeletalkFieldKey(descriptor.name, descriptor.domId);
+    if (!exact) return candidate;
 
-      // Education
-      sscExam: 'ssc_exam',
-      hscExam: 'hsc_exam',
-      graExam: 'gra_exam',
-      masExam: 'mas_exam',
-
-      // Experience
-      experienceComputer: 'other_exp[0][value]',
-      experienceSatlipi: 'other_exp[1][value]',
+    return {
+      ...candidate,
+      canonical: exact,
+      alias: exact,
+      confidence: Math.max(candidate.confidence, 0.98),
     };
+  }
 
-    const enhancedAlias = teletalkPersonalAliases[canonicalLower];
-    if (enhancedAlias) {
-      return {
-        ...candidate,
-        alias: enhancedAlias,
-      };
+  /** Teletalk result-type selects need the scale that belongs to the level. */
+  normalizeFillValue(
+    descriptor: FieldDescriptor,
+    _canonical: string,
+    value: string,
+  ): string {
+    const name = descriptor.name || '';
+    if (/^(ssc|hsc)_result_type$/.test(name)) {
+      const five = descriptor.options?.find((option) => /out of 5/i.test(option.label));
+      const four = descriptor.options?.find((option) => /out of 4/i.test(option.label));
+      if (five && (/gpa/i.test(value) || (four && value === four.value))) return five.value;
     }
-
-    // Fall back to the existing alias dictionary for additional mappings
-    const alias = candidate.alias;
-    if (alias) {
-      return {
-        ...candidate,
-        alias,
-      };
+    if (/^(gra|mas)_result_type$/.test(name) && /cgpa/i.test(value)) {
+      return descriptor.options?.find((option) => /out of 4/i.test(option.label))?.value || value;
     }
-
-    return candidate;
+    return value;
   }
 
   /** Inject a fill value using Teletalk-specific DOM interaction */

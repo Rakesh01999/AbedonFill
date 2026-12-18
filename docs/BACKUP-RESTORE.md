@@ -73,6 +73,7 @@ contents stay in the vault record, as before).
   `InvalidBackupError`.
 
 ## Best Practices
+- Use a long, unique backup passphrase. The UI currently only requires a non-empty value, and there is no confirmation field.
 - Store backup files in a secure location (password manager or encrypted drive).
 - Create a backup after significant vault changes.
 - Test a restore occasionally.

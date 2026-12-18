@@ -19,8 +19,8 @@ notes below) describes reality. `docs/PRD.md` remains the requirements intent.
 │ onMessage: INJECT_AND_INSPECT                  │
 │            GET_FILL_PLAN                       │
 │            EXECUTE_FILL_APPROVED               │
-│ dynamic imports: matcher, registry, fill-plan, │
-│                  ProfilesRepository            │
+│ static imports: matcher, registry, fill-plan, │
+│                 ProfilesRepository             │
 └──────┬──────────────────────────────▲───────────┘
        │ scripting.executeScript     │ tabs.sendMessage
        │ files:['assets/content.js'] │ (INSPECT_PAGE / EXECUTE_FILL_APPROVED)
@@ -37,17 +37,17 @@ notes below) describes reality. `docs/PRD.md` remains the requirements intent.
 
 Contexts and trust boundaries:
 
-- **Extension pages** (popup/options/sidepanel) run privileged extension code and talk to IndexedDB directly — there is no background-mediated storage API.
+- **Extension pages** (popup/options/sidepanel) run privileged extension code, but since the foundation alignment they access vault/profile data only through the service worker (`shared/autofill-client.ts`) and never instantiate `ProfilesRepository` themselves.
 - **Service worker** is the only context that can inject scripts (`scripting` + `activeTab`) and message tabs. It dynamically imports the matching/fill-plan modules per request.
 - **Content script** runs in an `ISOLATED` world with an injection guard (`window.__ABEDON_READY__`). It has no vault/IndexedDB access; it only receives field descriptors/values over `chrome.tabs.sendMessage` and writes to the page DOM.
 - **Page context** never receives extension code or vault data; the writer dispatches ordinary `input`/`change` events.
 
-Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`, `scripting`; `host_permissions: []` with `optional_host_permissions: [http://*/*, https://*/*]` requested at Autofill click; no `content_scripts` (injection is programmatic via the separately built `assets/content.js`); icons `icons/icon16.png|icon48.png|icon128.png` (transparent placeholders until official artwork is supplied — see `public/icons/README.md`); background `service_worker` points at the TS source for CRXJS to transform at build time.
+Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`, `scripting`, `alarms`, `nativeMessaging`; `host_permissions: []` with `optional_host_permissions: [http://*/*, https://*/*, file:///*]` requested at Autofill click; no `content_scripts` (injection is programmatic via the separately built `assets/content.js`); icons `icons/icon16.png|icon48.png|icon128.png` (supplied artwork); background `service_worker` points at the TS source for CRXJS to transform at build time.
 
 ## 2. Data flow
 
 ### Profile data
-1. UI (or a repository caller) instantiates `ProfilesRepository` and calls `initialize(passphrase)` / `unlockVault(passphrase)`.
+1. UI (through the service worker) or a repository caller in the worker gets a `ProfilesRepository` and calls `initialize(passphrase)` / `unlockVault(passphrase)`.
 2. CRUD encrypts before write and decrypts after read inside `ProfilesRepository` (`crypto.ts`); IndexedDB therefore stores ciphertext for personal/identity/address fields and education/experience records.
 3. `skills` and `customFields` are stored **unencrypted**; document entries store caller-supplied encrypted blobs plus plaintext `name`/`type` metadata.
 
@@ -61,7 +61,7 @@ Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`
 7. Conditional sections are handled by at most two bounded follow-up passes inside the same click: new fields are re-inspected and planned, and the page's own “Add more” control is used to materialize extra education/experience blocks from the profile's records. Already-handled field signatures are never re-run.
 
 Current state of this flow (foundation alignment, verified end-to-end in Chrome):
-- Popup and side panel drive the flow via `src/shared/autofill-client.ts` (`inspectTab` → `executeAutofill`); the service worker owns the single vault instance, so unlocking in any page unlocks the worker (key lives only in worker memory — an MV3 worker restart re-locks the vault).
+- Popup and side panel drive the flow via `src/shared/autofill-client.ts` (`inspectTab` → `executeAutofill`); the service worker owns the single vault instance, so unlocking in any page unlocks the worker. In Protected Mode the key is memory-only and an MV3 worker restart re-locks the vault; in Convenience Mode (default) it is re-unwrapped from the device key after a restart.
 - `dist/assets/content.js` is produced by a second Vite build (`vite.content.config.ts`, IIFE) because CRXJS drops non-manifest Rollup inputs; injection still requires host access — the optional host permission requested at Autofill click, or an `activeTab` grant.
 - `handleGetFillPlan` now builds entries per field and attaches each entry's own descriptor; profile values are resolved inside the worker by `profileId` (nested profile data is flattened to canonical keys there).
 
@@ -83,9 +83,9 @@ Current state of this flow (foundation alignment, verified end-to-end in Chrome)
 - Wrong-passphrase detection: the stored verifier (`encryptString(key, 'AbedonFill-Vault-Verifier-V1')`) is decrypted on unlock; failure → `WrongPassphraseError`, key cleared, state `locked`. Legacy vaults without a verifier fall back to attempting `list()` and structural corruption checks (`CorruptedDataError`). Salt read-back normalizes `ArrayBuffer` / `Uint8Array` / base64 forms.
 - Lock/unlock: `lock()` clears `vaultKey`, sets `locked`, increments `sessionVersion`. **Vault Security** and **Auto-Lock** are independent settings (Options → Vault & security): `vaultSecurityEnabled` (manual Lock/Unlock workflow, default off) and `autoLockEnabled` (inactivity auto-lock, default OFF) with `autoLockMinutes` (5/10/15/30, default 10). Only when BOTH are enabled does the worker arm a deadline, kept in `chrome.storage.session` (never keys), with a `chrome.alarms` alarm, throttled `VAULT_ACTIVITY` reports from pages, and lock-state broadcasts via session storage for popup/options/side-panel sync. `enforceAutoLock()` is the single authority: if either setting is off it returns without locking and purges any stale deadline/alarm (also at worker startup). Locks are deferred while a vault operation is in flight. With Auto-Lock off, the vault stays unlocked until manual lock or worker/browser restart (the key is memory-only). Settings persist in `chrome.storage.local`; toggling either never bypasses passphrase verification or changes the lock state. (`SESSION_LIFETIME_MS`/`hasSessionExpired()` in the repository remain unused legacy.)
 - **Security modes:** Convenience Mode (default, `vaultSecurityEnabled=false`) unwraps the vault data key with a non-extractable device CryptoKey stored in IndexedDB, so no Master Password is needed after worker/browser restarts; Protected Mode (true) keeps the PBKDF2 passphrase wrap and in-memory-only key. Mode changes re-wrap the SAME data key (no data re-encryption) and backups can carry the data key wrapped under a backup passphrase.
-- Key state lives **only in the service worker** (single `ProfilesRepository` instance) since the foundation alignment: pages unlock/lock through worker messages (`VAULT_UNLOCK`/`VAULT_LOCK`) and never instantiate the repository. An MV3 worker restart loses the in-memory key and re-locks the vault. No key material is persisted to `chrome.storage` (session or otherwise).
+- Key state lives **only in the service worker** (single `ProfilesRepository` instance) since the foundation alignment: pages unlock/lock through worker messages (`VAULT_UNLOCK`/`VAULT_LOCK`) and never instantiate the repository. An MV3 worker restart loses the in-memory key: Protected Mode re-locks the vault, Convenience Mode re-unwraps it from the device key. No key material is persisted to `chrome.storage` (session or otherwise).
 - Recovery: `crypto.ts` generates recovery shares and zeroization helpers; `ProfilesRepository` exposes `generateAndStoreRecoveryKey`, `regenerateRecoveryKey`, `recoverWithShares`, `rotateKey` (re-encrypts all profiles under a new key). The options-page Recovery tab generates new shares through the worker (`RECOVERY_REGENERATE`) and displays them once; shares are not stored.
-- Argon2id: `KdfAlgorithm` includes `'argon2id'` and `deriveKey` branches to `{name: 'Argon2id', …}`, but WebCrypto has no Argon2id — selecting it throws. `hash-wasm` is in `package.json` but never imported. Treat PBKDF2 as the only working KDF.
+- Argon2id: `KdfAlgorithm` includes `'argon2id'` and `deriveKey` branches to `{name: 'Argon2id', …}`, but WebCrypto has no Argon2id — selecting it throws. Treat PBKDF2 as the only working KDF.
 
 **Remaining placeholder (security-phase item):** `ProfilesRepository.create()` still falls back to `initialize('default-password')` when called without an unlocked key. The UI no longer relies on it (all pages unlock through the service worker first), but several unit tests use the fallback to create profiles — remove it together with a test refactor, not before.
 
@@ -98,7 +98,7 @@ Two distinct mechanisms exist:
 
 Error taxonomy lives in `core/errors.ts` (`WrongPassphraseError`, `CorruptedDataError`, `IncompatibleSchemaError`, `InvalidBackupError`, `BackupError`, `RestoreError`); `backup/export.ts` now imports the shared classes instead of duplicating them.
 
-No network communication exists in `src/` (no `fetch`/XHR/WebSocket/URLs). There is no cloud sync, telemetry, or server. `chrome.storage.local` stores only non-sensitive preferences: the i18n `language` key and the vault-security settings (`vaultSecurityEnabled`, `autoLockMinutes`).
+No remote network communication exists in `src/`: there is no cloud sync, telemetry, or server. The only `fetch()` calls are in `shared/sms-gateway-client.ts` against the user's own local SMS gateway, and the companion host is reached through `chrome.runtime.connectNative` (`shared/companion-client.ts`). `chrome.storage.local` stores only non-sensitive preferences: the i18n `language` key, the vault-security settings (`vaultSecurityEnabled`, `autoLockEnabled`, `autoLockMinutes`), the selected profile id, the last options page, the SMS gateway URL and saved field-mapping overrides. `chrome.storage.session` holds only lock timers/broadcast state during a browser session.
 
 ## 6. UI/UX architecture
 
@@ -113,7 +113,7 @@ No network communication exists in `src/` (no `fetch`/XHR/WebSocket/URLs). There
 
 ## 7. Adapters
 
-`BaseAdapter` (`adapters/adapter.ts`) declares support status, domains, capability flags, `enhanceMatchCandidate`, and `injectFillValue`. `registry.ts` maps domains (exact then suffix match) and currently registers exactly one adapter: `TeletalkAdapter` (`teletalk.gov.bd`, `www.teletalk.gov.bd`, `teletalk.com.bd`, status `supported`, v1.1.0). Its `enhanceMatchCandidate` receives the field descriptor and resolves real Teletalk form names through `TELETALK_EXACT_FIELD_MAP` (including indexed `job[n][…]` rows and Yes/No gates for NID/birth registration/passport) directly to canonical fields; `normalizeFillValue` maps GPA/CGPA result types to the correct scale. The static map is no longer unused. `docs/SUPPORTED-SITES.md` lists alias mappings (e.g. `exam_type`, `mobile_number`) that do **not** match the adapter code — trust the code.
+`BaseAdapter` (`adapters/adapter.ts`) declares support status, domains, capability flags, `enhanceMatchCandidate`, and `injectFillValue`. `registry.ts` maps domains (exact then suffix match) and currently registers exactly one adapter: `TeletalkAdapter` (`teletalk.gov.bd`, `www.teletalk.gov.bd`, `teletalk.com.bd`, status `supported`, v1.1.0). Its `enhanceMatchCandidate` receives the field descriptor and resolves real Teletalk form names through `TELETALK_EXACT_FIELD_MAP` (including indexed `job[n][…]` rows and Yes/No gates for NID/birth registration/passport) directly to canonical fields; `normalizeFillValue` maps GPA/CGPA result types to the correct scale.
 
 Adding an adapter: implement `BaseAdapter`, register its domains in `registry.ts::initializeAdapters`, and (for the service-worker path) ensure `GET_FILL_PLAN` receives the page domain.
 
@@ -121,7 +121,7 @@ Adding an adapter: implement `BaseAdapter`, register its domains in `registry.ts
 
 Implemented and working at module level: IndexedDB vault (v2) with PBKDF2/AES-GCM encryption, verifier-based unlock, profile/education/experience/document repositories, encrypted job-application tracker, versioned JSON transfer with preview/duplicate handling/atomic writes, key rotation, recovery-share primitives, encrypted backup export/restore (schema v2, profiles + tracker), page inspection, alias matching, fill-plan classification, DOM writer, Teletalk adapter enhancement.
 
-Missing or placeholder: BD reference data is not wired into the forms; Argon2id; Tailwind/design-system pipeline (hand-written CSS with the aligned Forest Green tokens); final extension icons (transparent placeholders in `public/icons/` until supplied); `handleDynamicDropdowns`/`handleRepeatedSections` invocation; `confidence.ts` is a duplicate unused classifier.
+Missing or placeholder: BD reference data is not wired into the forms; Argon2id; Tailwind/design-system pipeline (hand-written CSS with the aligned Forest Green tokens); `handleDynamicDropdowns`/`handleRepeatedSections` invocation; `confidence.ts` is a duplicate unused classifier.
 
 The SMS Sync page talks to the user's own local gateway through the Native Messaging Companion Host (`companion/host`) by default; a developer-only manual mode can reach `companion/sms-gateway` directly. The Android companion is a separate project and not part of the extension bundle. Pairing, authentication and retention rules are documented in `docs/reports/FEATURE_COMPLETION_IMPLEMENTATION.md` and `docs/reports/NATIVE_MESSAGING_COMPANION.md`.
 

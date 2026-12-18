@@ -38,7 +38,7 @@ AbedonFill/
 ├── src/
 │   ├── background/service-worker.ts
 │   ├── content/content-script.ts, writer.ts
-│   ├── popup/index.html, main.tsx
+│   ├── popup/index.html, main.tsx, autofill-results.tsx
 │   ├── options/index.html, main.tsx, sms-sync.tsx, application-filters.ts
 │   ├── sidepanel/index.html, main.tsx
 │   ├── autofill/
@@ -57,7 +57,7 @@ AbedonFill/
 │   │   ├── sample-data.ts
 │   │   └── errors.ts
 │   ├── localization/i18n.ts, bd-reference-data.ts
-│   └── shared/autofill-client.ts, sms-gateway-client.ts, companion-client.ts
+│   └── shared/autofill-client.ts, sms-gateway-client.ts, companion-client.ts, autofill-result.ts
 ├── tests/
 │   ├── fixtures/autofill-form.html  # local generic form for the extension e2e test
 │   ├── unit/...                   # Vitest (happy-dom)

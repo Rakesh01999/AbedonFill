@@ -37,6 +37,9 @@
 - [x] **AFE-16:** Repeated education/experience record indexing.
 - [x] **AFE-17:** Unknown-field mapping in the Side Panel plus automatic custom-field fallback.
 - [x] **PERF-01:** Removed duplicated vendor output (10.96 MB) and an unused Tesseract wasm (2.86 MB); distribution is now 8.49 MB unpacked / 4.46 MB zipped.
+- [x] **AFE-18:** One-click results drawer with grouped field tracking (filled / skipped / unmatched / failed / excluded).
+- [x] **AFE-19:** Typed `AutofillReport` built from the same run (no second autofill, no inferred success).
+- [x] **AFE-20:** Results-tracking validation (frame-keyed failures, single-flight guard, reconciliation and privacy e2e tests).
 - [ ] **SMS-04:** Real Android device pairing + SMS round-trip (hardware test, not available in this environment).
 - [x] **CV-02:** Browser verification with generated text-based and scanned (image-only) CV PDFs through the loaded extension UI (text path: 6 fields; OCR path: 2 fields, name + email). OCR accuracy on real low-quality scans still needs a manual check.
 
@@ -437,6 +440,18 @@
 - [x] **PERF-01:** Package and runtime optimization
   - Acceptance: no duplicated vendor output; no unused large assets; OCR stays lazy; dependencies audited.
   - Verification: dist 21.68 MB → 8.49 MB; ZIP 10.73 MB → 4.46 MB; OCR network trace; popup startup trace.
+
+- [x] **AFE-18:** Autofill results drawer
+  - Acceptance: compact summary, expand/collapse, grouped field outcomes, no values, accessible, localized, primary action unchanged.
+  - Verification: `tests/e2e/autofill-workflow.test.ts` (drawer counts/groups, collapse/expand, no values, one panel after repeated clicks, Bangla, 320 px width).
+
+- [x] **AFE-19:** Typed result report
+  - Acceptance: one source of truth from plan + writer outcome; filled never inferred from matched; policy skips vs failures distinguished.
+  - Verification: `tests/unit/autofill/autofill-result.test.ts` (5 fields: 1 filled, 3 skipped, 1 failed; unmatched/excluded counted; matched ≠ filled case).
+
+- [x] **AFE-20:** Results tracking validation
+  - Acceptance: frame errors do not double-count or cross-contaminate fields; summary reconciles with groups; stale reports clear; repeated clicks run once.
+  - Verification: frame-isolation unit test; e2e profile-change, tab-change, lock-broadcast clearing; double-click single-execution count; existing-value preservation; 186/186 autofill unit tests.
 
 ---
 

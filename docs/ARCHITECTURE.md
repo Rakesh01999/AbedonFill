@@ -57,6 +57,7 @@ Manifest (`manifest.json`, MV3): permissions `storage`, `activeTab`, `sidePanel`
 3. `GET_FILL_PLAN {fieldDescriptors, profile, domain}` → `matchAllFields()` (composite label/name/id/placeholder/autocomplete/type signals) → optional adapter `enhanceMatchCandidate()` → `generateFillPlan()` → `{status:'fill-plan-generated', fillPlan, action, detectedCount, matchedCount, unmatchedCount}` where `action` is `auto-fill | preview | skip` from `determineFillAction()`.
 4. `EXECUTE_FILL_APPROVED {tabId, fillPlan, confirmedIds, profileId?}` → service worker loads the current profile **from its own repository instance**, enriches `Confirmed` entries with profile values by canonical key, and forwards `EXECUTE_FILL_APPROVED` to the tab.
 5. Content script `writeFillPlan()` writes only `Confirmed` entries (see §3 classification), counting `Needs review`/`Skipped` without writing them. No form submission occurs anywhere.
+6. The popup turns the same run into a typed report (`shared/autofill-result.ts`): plan statuses plus writer failures/frame errors. The results drawer shows counts and grouped field outcomes (labels/statuses only, never values); it never triggers a second autofill.
 
 Current state of this flow (foundation alignment, verified end-to-end in Chrome):
 - Popup and side panel drive the flow via `src/shared/autofill-client.ts` (`inspectTab` → `executeAutofill`); the service worker owns the single vault instance, so unlocking in any page unlocks the worker (key lives only in worker memory — an MV3 worker restart re-locks the vault).

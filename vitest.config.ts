@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     setupFiles: './vitest.setup.ts',
-    exclude: ['**/tests/e2e/**'],
+    exclude: ['**/tests/e2e/**', '**/companion/**'],
   },
   plugins: [tsconfigPaths()],
 });

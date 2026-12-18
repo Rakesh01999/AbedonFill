@@ -121,6 +121,6 @@ Implemented and working at module level: IndexedDB vault (v2) with PBKDF2/AES-GC
 
 Missing or placeholder: Needs-review approval UI (sensitive entries are held but cannot be approved/filled from the UI yet); BD reference data is not wired into the forms; Argon2id; Tailwind/design-system pipeline (hand-written CSS with the aligned Forest Green tokens); final extension icons (transparent placeholders in `public/icons/` until supplied); `handleDynamicDropdowns`/`handleRepeatedSections` invocation; `confidence.ts` hard-skip integration.
 
-The SMS Sync page talks only to the user's own local gateway (`companion/sms-gateway`) over localhost/LAN; the Android companion is a separate project and is not part of the extension bundle. Pairing, authentication and retention rules are documented in `docs/reports/FEATURE_COMPLETION_IMPLEMENTATION.md`.
+The SMS Sync page talks to the user's own local gateway through the Native Messaging Companion Host (`companion/host`) by default; a developer-only manual mode can reach `companion/sms-gateway` directly. The Android companion is a separate project and not part of the extension bundle. Pairing, authentication and retention rules are documented in `docs/reports/FEATURE_COMPLETION_IMPLEMENTATION.md` and `docs/reports/NATIVE_MESSAGING_COMPANION.md`.
 
 No external network calls, analytics, or remote code exist in the current build. The only network traffic is to the user's own local SMS gateway when that optional companion feature is used.

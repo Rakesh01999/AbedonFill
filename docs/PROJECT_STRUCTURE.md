@@ -19,6 +19,7 @@ AbedonFill/
 ├── public/vendor/                 # Local-only third-party runtimes: pdfjs/, tesseract/, qrcode/
 ├── companion/                     # Separate companion projects (not part of the extension build)
 │   ├── sms-gateway/               # Dependency-free Node gateway (server.mjs, gateway.mjs, sms-parser.mjs, test/)
+│   ├── host/                      # Native Messaging Companion Host (Windows launcher, Node host, installer)
 │   └── android-sms/               # Android Studio companion app (Java, Gradle)
 ├── LICENSE                        # MIT — do not modify
 ├── AGENTS.md                      # local-only dev instructions (gitignored)
@@ -38,7 +39,7 @@ AbedonFill/
 │   ├── background/service-worker.ts
 │   ├── content/content-script.ts, writer.ts
 │   ├── popup/index.html, main.tsx
-│   ├── options/index.html, main.tsx
+│   ├── options/index.html, main.tsx, sms-sync.tsx
 │   ├── sidepanel/index.html, main.tsx
 │   ├── autofill/
 │   │   ├── detection/inspector.ts
@@ -56,7 +57,7 @@ AbedonFill/
 │   │   ├── sample-data.ts
 │   │   └── errors.ts
 │   ├── localization/i18n.ts, bd-reference-data.ts
-│   └── shared/autofill-client.ts, sms-gateway-client.ts
+│   └── shared/autofill-client.ts, sms-gateway-client.ts, companion-client.ts
 ├── tests/
 │   ├── unit/...                   # 16 files, run by Vitest (happy-dom)
 │   └── e2e/...                    # 3 files, run by Playwright (excluded from Vitest)

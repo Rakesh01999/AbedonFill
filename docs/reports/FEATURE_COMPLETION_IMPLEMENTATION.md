@@ -136,3 +136,11 @@ Not verified here (hardware/browser dependent):
    parsed in the extension. Press Discard and confirm it disappears.
 6. Profiles → Sample data → Load, verify the `[Sample]` tags, then Remove and
    confirm real profiles remain.
+
+## Companion note
+
+The normal SMS Sync path now uses the one-click Companion (Native Messaging)
+instead of a manually started gateway and token. The manual URL/token flow is
+still available under Developer mode. See
+`docs/reports/NATIVE_MESSAGING_COMPANION.md` for installation, verification
+and remaining platform work.

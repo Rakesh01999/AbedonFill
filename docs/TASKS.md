@@ -20,6 +20,10 @@
 - [x] **SMS-01:** Secure local SMS gateway (pairing, per-request auth, restricted CORS, loopback default, minimal retention).
 - [x] **SMS-02:** Options → SMS Sync page (pairing QR, device status, send, parsed-reply review, save/discard, dev simulator).
 - [x] **SMS-03:** Android companion project (separate Gradle app, minimal SMS permissions, Keystore token storage, explicit sync).
+- [x] **NM-01:** Native Messaging Companion Host (Windows launcher, bundled Node runtime, gateway lifecycle, in-memory control token).
+- [x] **NM-02:** One-click SMS Sync UI (Connect Companion, Start/Stop, Refresh, Disconnect, LAN toggle, crash recovery).
+- [x] **NM-03:** Companion installer and Windows release packaging (Native Messaging registration, no Node.js install for users).
+- [ ] **NM-04:** macOS/Linux Native Messaging hosts and installers.
 - [x] **SMP-01:** Marked synthetic sample profiles with explicit load/remove.
 - [ ] **SMS-04:** Real Android device pairing + SMS round-trip (hardware test, not available in this environment).
 - [x] **CV-02:** Browser verification with generated text-based and scanned (image-only) CV PDFs through the loaded extension UI (text path: 6 fields; OCR path: 2 fields, name + email). OCR accuracy on real low-quality scans still needs a manual check.
@@ -350,6 +354,25 @@
   - Dependencies: profiles API
   - Acceptance: explicit load, clearly marked samples, remove only samples, no silent mixing, dev simulator only behind `--dev` + control token.
   - Verification: loaded 2 samples and removed them in the loaded extension while the real profile survived; marker-based implementation in `src/core/sample-data.ts`; gateway simulator test; `npx tsc --noEmit`.
+
+- [x] **NM-01:** Native Messaging Companion Host
+  - Dependencies: SMS-01
+  - Acceptance: registered Windows host; exact extension origin; fixed command allowlist; gateway lifecycle; control token generated and exchanged without reaching the extension, URLs, logs or storage.
+  - Verification: framed-protocol harness (ping/start/state/pairing/denied route/unknown command/stop/restart/host-exit cleanup); Chrome native messaging from the loaded extension; dummy extension origin rejected; no token in page text or `chrome.storage`.
+
+- [x] **NM-02:** One-click SMS Sync UI
+  - Dependencies: NM-01
+  - Acceptance: Connect Companion, Start/Stop, Refresh, Disconnect, LAN toggle with explicit restart, crash detection and recovery, localized errors.
+  - Verification: real built extension in Chromium: connect/auto-start, QR, stop/start, disconnect/reconnect, LAN restart, forced gateway crash (no auto-restart, manual recovery), Companion-missing state.
+
+- [x] **NM-03:** Companion installer and Windows packaging
+  - Dependencies: NM-01
+  - Acceptance: one-time double-click setup, registry registration, bundled runtime, uninstall.
+  - Verification: `package.ps1` produced `AbedonFill-Companion-Windows.zip` (34.7 MB); installed from the package and ran the host with Node.js removed from `PATH`.
+
+- [ ] **NM-04:** macOS/Linux Native Messaging hosts and installers
+  - Acceptance: platform-specific manifest locations and installers; host code is already platform-neutral Node.
+  - Verification: not implemented; Windows is the working platform for this pass.
 
 ---
 

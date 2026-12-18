@@ -346,8 +346,23 @@ export async function ensureHostPermissionForUrl(url: string | undefined): Promi
   } catch {
     throw new Error('Cannot run on this page (no URL)');
   }
+
+  // Local HTML files: Chrome additionally requires the "Allow access to file
+  // URLs" toggle on chrome://extensions, and activeTab does not cover them.
+  if (parsed.protocol === 'file:') {
+    const origin = 'file:///*';
+    if (await chrome.permissions.contains({ origins: [origin] })) return;
+    const granted = await chrome.permissions.request({ origins: [origin] });
+    if (!granted) {
+      throw new Error(
+        'File access was not granted. Open chrome://extensions, enable “Allow access to file URLs” for AbedonFill, then try again.',
+      );
+    }
+    return;
+  }
+
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('AbedonFill cannot run on browser or extension pages — open a website tab first');
+    throw new Error('AbedonFill cannot run on browser or extension pages — open a website or a local HTML file first');
   }
   const origin = `${parsed.protocol}//${parsed.hostname}/*`;
   const has = await chrome.permissions.contains({ origins: [origin] });
@@ -384,6 +399,7 @@ export interface FillOutcome {
   filled: number;
   needsReview: number;
   skipped: number;
+  failed: number;
   total: number;
   action: string;
 }
@@ -399,15 +415,38 @@ export async function requestFillPlan(
   domain: string,
   fields: any[],
   profileId?: string,
-): Promise<{ fillPlan: any[]; action: string }> {
+  overrides?: Record<string, string>,
+): Promise<{
+  fillPlan: any[];
+  action: string;
+  detectedCount: number;
+  matchedCount: number;
+  unmatchedCount: number;
+  excludedCount: number;
+  unmatchedFields: any[];
+  excludedFields: Array<{ label: string; type: string; reason: string }>;
+  availableCanonicals: string[];
+  savedMappingCount: number;
+}> {
   const planResp = await chrome.runtime.sendMessage({
     action: 'GET_FILL_PLAN',
-    payload: { fieldDescriptors: fields, domain, profileId },
+    payload: { fieldDescriptors: fields, domain, profileId, overrides },
   });
   if (!planResp || planResp.status === 'error') {
     throw new Error(planResp?.message || 'Could not build fill plan');
   }
-  return { fillPlan: planResp.fillPlan ?? [], action: String(planResp.action ?? '') };
+  return {
+    fillPlan: planResp.fillPlan ?? [],
+    action: String(planResp.action ?? ''),
+    detectedCount: Number(planResp.detectedCount ?? fields.length),
+    matchedCount: Number(planResp.matchedCount ?? 0),
+    unmatchedCount: Number(planResp.unmatchedCount ?? 0),
+    excludedCount: Number(planResp.excludedCount ?? 0),
+    unmatchedFields: planResp.unmatchedFields ?? [],
+    excludedFields: planResp.excludedFields ?? [],
+    availableCanonicals: planResp.availableCanonicals ?? [],
+    savedMappingCount: Number(planResp.savedMappingCount ?? 0),
+  };
 }
 
 /** Execute a previously built fill plan on a tab. */
@@ -434,6 +473,7 @@ export async function executeFillPlan(
     filled: Number(execResp.filled ?? 0),
     needsReview: Number(execResp.needsReview ?? 0),
     skipped: Number(execResp.skipped ?? 0),
+    failed: Number(execResp.failed ?? 0),
     total: Number(execResp.total ?? fillPlan.length),
     action,
   };

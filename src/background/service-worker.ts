@@ -2,9 +2,13 @@ import { ProfilesRepository } from '@/core/repositories/profiles';
 import type { ProfileData } from '@/core/vault/canonical-schema';
 // Static imports (not dynamic import()): Vite's preload helper for dynamic
 // imports references `window`, which does not exist in a service worker.
-import { matchAllFields } from '@/autofill/matching/matcher';
+import { matchAllFields, humanizeFieldName } from '@/autofill/matching/matcher';
+import { normalizeLabel } from '@/autofill/matching/alias-dictionary';
+import { fieldSignature } from '@/autofill/matching/field-signature';
+import { loadDomainMappings } from '@/autofill/mapping-overrides';
+import { isHardSkipField, isSensitiveCanonical } from '@/autofill/field-policy';
 import { getAdapterForDomain, getAllAdapters } from '@/autofill/adapters/registry';
-import { generateFillPlan, determineFillAction } from '@/autofill/engine/fill-plan';
+import { generateFillPlan, determineFillAction, getLabel } from '@/autofill/engine/fill-plan';
 import { exportBackup, restoreBackup } from '@/core/backup/export';
 
 /**
@@ -623,22 +627,57 @@ async function handleVaultAction(action: string, payload: any): Promise<any> {
 function flattenProfile(data: ProfileData): Record<string, any> {
   const edu: any = data.education?.[0] ?? {};
   const exp: any = data.experience?.[0] ?? {};
-  const byLevel = (level: string): any => data.education?.find((e: any) => e.level === level) ?? {};
+  const LEVEL_HINTS: Record<string, RegExp> = {
+    SSC: /(^|\b)(s\.?s\.?c|secondary)(\b|$)/i,
+    HSC: /(^|\b)(h\.?s\.?c|higher secondary)(\b|$)/i,
+    Graduation: /(bachelor|honou?rs|b\.?\s*sc|b\.?\s*a\.?|graduat)/i,
+    Masters: /(master|m\.?\s*sc|m\.?\s*a\.?|mba)/i,
+  };
+  // Older/imported records may have no `level`; fall back to the exam name so
+  // SSC/HSC/Graduation/Masters rows still resolve.
+  const byLevel = (level: string): any =>
+    data.education?.find((e: any) => e.level === level) ??
+    data.education?.find((e: any) => LEVEL_HINTS[level]?.test(`${e.exam || ''} ${e.title || ''}`)) ??
+    {};
   const ssc = byLevel('SSC');
   const hsc = byLevel('HSC');
   const gra = byLevel('Graduation');
   const mas = byLevel('Masters');
   return {
+    // User-defined custom fields (e.g. professionalSummary from CV import) are
+    // available for matching, but canonical profile values below win on overlap.
+    ...(data.customFields ?? {}),
     ...(data.personal ?? {}),
     // Canonical fill-plan key for the phone number is 'mobile'.
     mobile: (data.personal as any)?.phone ?? (data.personal as any)?.mobile ?? '',
     ...(data.identity ?? {}),
+    // The canonical alias for passport is 'passport'; the schema stores passportNo.
+    passport: data.identity?.passportNo ?? '',
     presentAddress: data.address?.presentAddress ?? {},
     permanentAddress: data.address?.permanentAddress ?? {},
     division: data.address?.presentAddress?.division ?? '',
     district: data.address?.presentAddress?.district ?? '',
     upazila: data.address?.presentAddress?.upazila ?? '',
+    post: data.address?.presentAddress?.post ?? '',
+    careOf: data.address?.presentAddress?.careOf ?? '',
     postcode: data.address?.presentAddress?.postcode ?? '',
+    presentLine: data.address?.presentAddress?.line1 ?? '',
+    presentCareOf: data.address?.presentAddress?.careOf ?? '',
+    presentDivision: data.address?.presentAddress?.division ?? '',
+    presentDistrict: data.address?.presentAddress?.district ?? '',
+    presentUpazila: data.address?.presentAddress?.upazila ?? '',
+    presentPost: data.address?.presentAddress?.post ?? '',
+    presentPostcode: data.address?.presentAddress?.postcode ?? '',
+    permanentLine: data.address?.permanentAddress?.line1 ?? '',
+    permanentCareOf: data.address?.permanentAddress?.careOf ?? '',
+    permanentDivision: data.address?.permanentAddress?.division ?? '',
+    permanentDistrict: data.address?.permanentAddress?.district ?? '',
+    permanentUpazila: data.address?.permanentAddress?.upazila ?? '',
+    permanentPost: data.address?.permanentAddress?.post ?? '',
+    permanentPostcode: data.address?.permanentAddress?.postcode ?? '',
+    skills: (data.skills ?? []).join(', '),
+    educationRecords: data.education ?? [],
+    experienceRecords: data.experience ?? [],
     exam: edu.exam ?? '',
     result: edu.result ?? '',
     year: edu.year ?? '',
@@ -670,12 +709,56 @@ function flattenProfile(data: ProfileData): Record<string, any> {
 
 async function handleInjectAndInspect(tabId: number): Promise<any> {
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: false },
-      files: ['assets/content.js'],
-      world: 'ISOLATED',
-    });
-    return await chrome.tabs.sendMessage(tabId, { action: 'INSPECT_PAGE' });
+    let results;
+    try {
+      results = await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        files: ['assets/content.js'],
+        world: 'ISOLATED',
+      });
+    } catch {
+      // A cross-origin frame without host permission can make the all-frames
+      // call fail. Fall back to the top frame instead of failing inspection.
+      results = await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['assets/content.js'],
+        world: 'ISOLATED',
+      });
+    }
+    const frameIds = Array.from(
+      new Set(results.map((r) => r.frameId).filter((id): id is number => typeof id === 'number')),
+    );
+
+    const collect = async () => {
+      const responses = await Promise.all(
+        frameIds.map(async (frameId) => {
+          try {
+            const response = await chrome.tabs.sendMessage(tabId, { action: 'INSPECT_PAGE' }, { frameId });
+            return { frameId, response };
+          } catch {
+            return { frameId, response: null };
+          }
+        }),
+      );
+      const fields = responses.flatMap(({ frameId, response }) =>
+        (response?.fields ?? []).map((field: any) => ({ ...field, frameId })),
+      );
+      const frameErrors = responses.filter((r) => !r.response).map((r) => r.frameId);
+      return { fields, frameErrors };
+    };
+
+    let collected = await collect();
+    if (collected.fields.length === 0) {
+      // Single-page apps often render the form a moment after load.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      collected = await collect();
+    }
+    return {
+      status: 'inspected',
+      fields: collected.fields,
+      frameCount: frameIds.length,
+      frameErrors: collected.frameErrors,
+    };
   } catch (error) {
     console.error('Injection or inspection failed:', error);
     return { status: 'error', message: String(error) };
@@ -683,7 +766,7 @@ async function handleInjectAndInspect(tabId: number): Promise<any> {
 }
 
 async function handleGetFillPlan(
-  payload: { fieldDescriptors: any[]; profile?: any; profileId?: string; domain?: string },
+  payload: { fieldDescriptors: any[]; profile?: any; profileId?: string; domain?: string; overrides?: Record<string, string> },
 ): Promise<any> {
   try {
     await enforceAutoLock();
@@ -691,35 +774,141 @@ async function handleGetFillPlan(
     // Resolve profile values inside the worker so decrypted profile data
     // does not round-trip through extension pages.
     let profile: any = payload.profile || {};
+    let customFieldKeys: string[] = [];
     if (payload.profileId) {
       if (!repo.isUnlocked()) throw new Error('Vault is locked');
       const record = await repo.read(payload.profileId);
       profile = flattenProfile(record.data);
+      customFieldKeys = Object.keys(record.data.customFields || {});
     }
 
-    const adapter = getAdapterForDomain(payload.domain || '') || null;
+    const domain = payload.domain || '';
+    const savedMappings = await loadDomainMappings(domain);
+    const overrides: Record<string, string> = { ...savedMappings, ...(payload.overrides || {}) };
+    const adapter = getAdapterForDomain(domain) || null;
     const matchResults = matchAllFields(payload.fieldDescriptors);
 
-    // Build one plan entry per candidate, keeping each entry bound to its
-    // own field descriptor (the writer locates elements via the descriptor).
     const entries: any[] = [];
+    const unmatchedFields: any[] = [];
+    const excludedFields: Array<{ label: string; type: string; reason: string }> = [];
+
     for (const result of matchResults) {
-      const candidates = adapter
-        ? result.candidates.map((c: any) => adapter.enhanceMatchCandidate(c, profile))
-        : result.candidates;
-      const plan = generateFillPlan({ ...result, candidates }, profile);
+      const descriptor = result.fieldDescriptor;
+      if (isHardSkipField(descriptor)) {
+        excludedFields.push({
+          label: descriptor.label || descriptor.placeholder || descriptor.type,
+          type: descriptor.type,
+          reason: 'unsupported',
+        });
+        continue;
+      }
+
+      let candidates = result.candidates;
+      const override = overrides[fieldSignature(descriptor)];
+      if (override) {
+        candidates = [{ canonical: override, alias: override, confidence: 0.95, source: 'user' as const }];
+      } else if (candidates.length === 0 && customFieldKeys.length > 0) {
+        const custom = findCustomFieldCandidate(descriptor, customFieldKeys, profile);
+        if (custom) candidates = [custom];
+      }
+
+      if (candidates.length === 0) {
+        unmatchedFields.push(descriptor);
+        continue;
+      }
+
+      const enhanced = adapter
+        ? candidates.map((c: any) => adapter.enhanceMatchCandidate(c, profile))
+        : candidates;
+      const plan = generateFillPlan({ ...result, candidates: enhanced }, profile);
+      if (plan.length === 0 && enhanced.length > 0 && enhanced[0].confidence >= 0.6) {
+        // The field was recognized but the selected profile has no value for
+        // it. Report that explicitly instead of letting it disappear.
+        const candidate = enhanced[0];
+        entries.push({
+          canonical: candidate.canonical,
+          label: getLabel(candidate.canonical),
+          value: '',
+          status: 'Skipped',
+          reason: 'No saved value in this profile',
+          mask: isSensitiveCanonical(candidate.canonical),
+          confidence: candidate.confidence,
+          descriptor,
+        });
+      }
       for (const entry of plan) {
-        entries.push({ ...entry, descriptor: result.fieldDescriptor });
+        entries.push({ ...entry, descriptor });
       }
     }
 
     const action = determineFillAction(entries as any);
+    const detectedCount = payload.fieldDescriptors.length;
+    const availableCanonicals = Object.keys(profile)
+      .filter((key) => !key.startsWith('__') && typeof profile[key] === 'string' && profile[key])
+      .sort();
+    if (profile.presentAddress && Object.keys(profile.presentAddress).length) availableCanonicals.push('presentAddress');
+    if (profile.permanentAddress && Object.keys(profile.permanentAddress).length) availableCanonicals.push('permanentAddress');
+
     await touchActivity();
-    return { status: 'fill-plan-generated', fillPlan: entries, action };
+    return {
+      status: 'fill-plan-generated',
+      fillPlan: entries,
+      action,
+      detectedCount,
+      matchedCount: detectedCount - unmatchedFields.length - excludedFields.length,
+      unmatchedCount: unmatchedFields.length,
+      excludedCount: excludedFields.length,
+      unmatchedFields,
+      excludedFields,
+      availableCanonicals: [...new Set(availableCanonicals)].sort(),
+      savedMappingCount: Object.keys(savedMappings).length,
+    };
   } catch (e) {
     console.error('Failed to generate fill plan:', e);
     return { status: 'error', message: (e as Error).message };
   }
+}
+
+/**
+ * Last-resort automatic mapping for unfamiliar labels: compare the field's
+ * own signals with the user's custom-field keys. Only a real overlap is
+ * accepted, and medium scores stay in "Needs review".
+ */
+function findCustomFieldCandidate(
+  descriptor: any,
+  customKeys: string[],
+  profile: Record<string, any>,
+): { canonical: string; alias: string; confidence: number; source: 'custom' } | null {
+  const signals = [descriptor.label, descriptor.name, descriptor.domId, descriptor.placeholder]
+    .filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value: string) => normalizeLabel(value));
+  if (!signals.length) return null;
+
+  let best: { key: string; score: number } | null = null;
+  for (const key of customKeys) {
+    if (!key || key.startsWith('__')) continue;
+    if (typeof profile[key] !== 'string' || !profile[key]) continue;
+    const normalizedKey = normalizeLabel(humanizeFieldName(key));
+    if (normalizedKey.length < 3) continue;
+    const keyTokens = new Set(normalizedKey.split(/\s+/));
+    let score = 0;
+    for (const signal of signals) {
+      if (signal === normalizedKey) score = Math.max(score, 1);
+      else if (signal.includes(normalizedKey) || normalizedKey.includes(signal)) score = Math.max(score, 0.8);
+      else {
+        const overlap = signal.split(/\s+/).filter((token) => keyTokens.has(token)).length;
+        if (overlap > 0) score = Math.max(score, overlap / Math.max(1, keyTokens.size));
+      }
+    }
+    if (score >= 0.5 && (!best || score > best.score)) best = { key, score };
+  }
+  if (!best) return null;
+  return {
+    canonical: best.key,
+    alias: best.key,
+    confidence: best.score >= 0.9 ? 0.8 : 0.6,
+    source: 'custom',
+  };
 }
 
 async function handleExecuteFillApproved(
@@ -738,15 +927,55 @@ async function handleExecuteFillApproved(
 
     const enhancedFillPlan = enhanceFillPlanWithProfile(payload.fillPlan, profileData);
 
-    const response = await chrome.tabs.sendMessage(tabId, {
-      action: 'EXECUTE_FILL_APPROVED',
-      payload: {
-        fillPlan: enhancedFillPlan,
-        confirmedIds: payload.confirmedIds,
-      },
-    });
+    // Fields carry the frame they were detected in. Fill each frame separately
+    // and aggregate partial results instead of failing the whole page.
+    const byFrame = new Map<number, any[]>();
+    for (const entry of enhancedFillPlan) {
+      const frameId = Number(entry.descriptor?.frameId ?? 0);
+      const list = byFrame.get(frameId) || [];
+      list.push(entry);
+      byFrame.set(frameId, list);
+    }
+
+    const totals = { filled: 0, needsReview: 0, skipped: 0, total: 0, failed: 0 };
+    const frameErrors: Array<{ frameId: number; message: string }> = [];
+    for (const [frameId, entries] of byFrame) {
+      try {
+        const send = () =>
+          chrome.tabs.sendMessage(
+            tabId,
+            {
+              action: 'EXECUTE_FILL_APPROVED',
+              payload: { fillPlan: entries, confirmedIds: frameId === 0 ? payload.confirmedIds : '' },
+            },
+            { frameId },
+          );
+        let response;
+        try {
+          response = await send();
+        } catch (frameError) {
+          if (frameId !== 0) throw frameError;
+          // The page may have navigated between inspection and filling.
+          await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ['assets/content.js'],
+            world: 'ISOLATED',
+          });
+          response = await send();
+        }
+        if (response?.status === 'error') throw new Error(response.message || 'Fill failed');
+        totals.filled += Number(response?.filled ?? 0);
+        totals.needsReview += Number(response?.needsReview ?? 0);
+        totals.skipped += Number(response?.skipped ?? 0);
+        totals.failed += Number(response?.failed ?? 0);
+        totals.total += entries.length;
+      } catch (frameError) {
+        frameErrors.push({ frameId, message: (frameError as Error).message });
+      }
+    }
+
     await touchActivity();
-    return response ?? { status: 'fill-initiated' };
+    return { status: 'fill-completed', ...totals, frameErrors };
   } catch (e) {
     console.error('Failed to execute fill:', e);
     return { status: 'error', message: (e as Error).message };

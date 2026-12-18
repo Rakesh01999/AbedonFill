@@ -34,6 +34,8 @@ if (!(window as any)[ABEDON_READY]) {
               filled: result.filled,
               needsReview: result.needsReview,
               skipped: result.skipped,
+              failed: result.failed,
+              failures: result.failures,
               total: plan.length,
             });
           } catch (e) {
@@ -59,6 +61,8 @@ if (!(window as any)[ABEDON_READY]) {
               filled: result.filled,
               needsReview: result.needsReview,
               skipped: result.skipped,
+              failed: result.failed,
+              failures: result.failures,
               total: fillPlan.length,
               confirmedIds,
             });

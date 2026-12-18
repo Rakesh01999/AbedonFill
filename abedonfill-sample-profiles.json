@@ -1,0 +1,361 @@
+{
+  "app": "AbedonFill",
+  "kind": "profiles",
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-18T12:00:00.000Z",
+  "profiles": [
+    {
+      "id": "6f1c2a9e-3b7d-4e52-8a41-9c0d5e7b1234",
+      "label": "Md. Tanvir Hossain",
+      "createdAt": "2026-12-18T09:15:00.000Z",
+      "updatedAt": "2026-12-18T09:15:00.000Z",
+      "schemaVersion": 1,
+      "data": {
+        "personal": {
+          "fullName": "Md. Tanvir Hossain",
+          "nameBn": "মোঃ তানভীর হোসেন",
+          "nameEn": "Md. Tanvir Hossain",
+          "email": "tanvir.hossain@example.com",
+          "phone": "+8801700000000",
+          "mobileConfirm": "+8801700000000",
+          "fatherName": "Md. Shahidul Islam",
+          "fatherBn": "মোঃ শহীদুল ইসলাম",
+          "motherName": "Mst. Rokeya Begum",
+          "motherBn": "মোছাঃ রোকেয়া বেগম",
+          "fatherOccupation": "Business"
+        },
+        "identity": {
+          "nid": "19900000000000001",
+          "nidType": "NID",
+          "birthRegNo": "20000000000000001",
+          "passportNo": "BX0000001",
+          "dateOfBirth": "1990-05-14",
+          "gender": "Male",
+          "nationality": "Bangladeshi",
+          "religion": "Islam",
+          "maritalStatus": "Married",
+          "spouseName": "Farhana Akter",
+          "bloodGroup": "B+",
+          "quota": "General",
+          "quotaDetails": "Not applicable",
+          "depStatus": "No"
+        },
+        "address": {
+          "presentAddress": {
+            "line1": "House 12, Road 5, Block C, Banani",
+            "division": "Dhaka",
+            "district": "Dhaka",
+            "upazila": "Gulshan",
+            "postcode": "1213",
+            "careOf": "Md. Shahidul Islam",
+            "post": "Banani"
+          },
+          "permanentAddress": {
+            "line1": "Village: Shibpur, Union: Shibpur",
+            "division": "Dhaka",
+            "district": "Narsingdi",
+            "upazila": "Shibpur",
+            "postcode": "1600",
+            "careOf": "Md. Shahidul Islam",
+            "post": "Shibpur"
+          }
+        },
+        "education": [
+          {
+            "level": "SSC",
+            "exam": "Secondary School Certificate (SSC)",
+            "result": "5.00",
+            "resultType": "GPA",
+            "year": "2006",
+            "roll": "123456",
+            "registration": "1000000001",
+            "group": "Science",
+            "board": "Dhaka",
+            "institute": "Banani Bidyaniketan School and College",
+            "organization": "Banani Bidyaniketan School and College",
+            "duration": "5"
+          },
+          {
+            "level": "HSC",
+            "exam": "Higher Secondary Certificate (HSC)",
+            "result": "4.83",
+            "resultType": "GPA",
+            "year": "2008",
+            "roll": "234567",
+            "registration": "1000000002",
+            "group": "Science",
+            "board": "Dhaka",
+            "institute": "Notre Dame College",
+            "organization": "Notre Dame College",
+            "duration": "2"
+          },
+          {
+            "level": "Graduation",
+            "exam": "B.Sc. in Computer Science and Engineering",
+            "title": "Bachelor of Science",
+            "result": "3.72",
+            "resultType": "CGPA",
+            "year": "2013",
+            "roll": "0806001",
+            "registration": "2009000003",
+            "institute": "Bangladesh University of Engineering and Technology (BUET)",
+            "organization": "Bangladesh University of Engineering and Technology (BUET)",
+            "subject": "Computer Science and Engineering",
+            "duration": "4",
+            "from": "2009",
+            "to": "2013"
+          },
+          {
+            "level": "Masters",
+            "exam": "M.Sc. in Software Engineering",
+            "title": "Master of Science",
+            "result": "3.85",
+            "resultType": "CGPA",
+            "year": "2015",
+            "roll": "2013001",
+            "institute": "Institute of Information Technology, University of Dhaka",
+            "organization": "Institute of Information Technology, University of Dhaka",
+            "subject": "Software Engineering",
+            "duration": "2",
+            "from": "2013",
+            "to": "2015"
+          },
+          {
+            "level": "Other",
+            "exam": "Professional Certificate in Cloud Computing",
+            "result": "Completed",
+            "resultType": "Certificate",
+            "year": "2020",
+            "institute": "Coursera (online)",
+            "organization": "Coursera (online)",
+            "subject": "Cloud Computing"
+          }
+        ],
+        "experience": [
+          {
+            "title": "Software Engineer",
+            "company": "Therap BD Ltd.",
+            "from": "2013-07",
+            "to": "2015-05",
+            "responsibilities": "Developed and maintained web application modules, wrote SQL reports and automated data-entry workflows for healthcare systems.",
+            "reference": "Available on request"
+          },
+          {
+            "title": "Software Engineer",
+            "company": "BRAC Bank Limited",
+            "from": "2015-06",
+            "to": "2018-02",
+            "responsibilities": "Built internal banking dashboards, integrated REST services and improved transaction reconciliation tooling.",
+            "reference": "Available on request"
+          },
+          {
+            "title": "Senior Software Engineer",
+            "company": "Grameenphone Ltd.",
+            "from": "2018-03",
+            "to": "2022-06",
+            "responsibilities": "Led a small team on customer-care platforms, designed offline-first internal tools and mentored junior engineers.",
+            "reference": "Available on request"
+          },
+          {
+            "title": "Lead Software Engineer",
+            "company": "bKash Limited",
+            "from": "2022-07",
+            "to": "Present",
+            "responsibilities": "Owns the architecture of a payment operations console, reviews security-critical changes and coordinates releases with QA and operations.",
+            "reference": "Available on request"
+          }
+        ],
+        "skills": [
+          "JavaScript",
+          "TypeScript",
+          "React",
+          "Node.js",
+          "SQL",
+          "AWS",
+          "Docker"
+        ],
+        "documents": [],
+        "customFields": {
+          "experienceComputer": "Yes",
+          "experienceSatlipi": "Yes",
+          "professionalSummary": "Software engineer with 12+ years of experience in web applications, banking systems and payment platforms. Comfortable with offline-first tools, secure data handling and team mentoring.",
+          "languages": "Bangla (Native), English (Fluent)",
+          "portfolio": "https://example.com/tanvir-hossain",
+          "dataType": "Fictional sample data"
+        }
+      }
+    },
+    {
+      "id": "a8d3f5b2-1c4e-4f67-9b02-7e6a3d8c5678",
+      "label": "Sumaiya Jannat",
+      "createdAt": "2026-12-18T09:20:00.000Z",
+      "updatedAt": "2026-12-18T09:20:00.000Z",
+      "schemaVersion": 1,
+      "data": {
+        "personal": {
+          "fullName": "Sumaiya Jannat",
+          "nameBn": "সুমাইয়া জান্নাত",
+          "nameEn": "Sumaiya Jannat",
+          "email": "sumaiya.jannat@example.org",
+          "phone": "+8801800000000",
+          "mobileConfirm": "+8801800000000",
+          "fatherName": "Md. Abdul Karim",
+          "fatherBn": "মোঃ আব্দুল করিম",
+          "motherName": "Nasima Begum",
+          "motherBn": "নাসিমা বেগম",
+          "fatherOccupation": "Government Service"
+        },
+        "identity": {
+          "nid": "19970000000000002",
+          "nidType": "NID",
+          "birthRegNo": "20010000000000002",
+          "passportNo": "BM0000002",
+          "dateOfBirth": "1997-08-21",
+          "gender": "Female",
+          "nationality": "Bangladeshi",
+          "religion": "Islam",
+          "maritalStatus": "Single",
+          "spouseName": "",
+          "bloodGroup": "A+",
+          "quota": "Female",
+          "quotaDetails": "Women's quota",
+          "depStatus": "No"
+        },
+        "address": {
+          "presentAddress": {
+            "line1": "Flat 4B, House 27, Road 11, Dhanmondi",
+            "division": "Dhaka",
+            "district": "Dhaka",
+            "upazila": "Dhanmondi",
+            "postcode": "1209",
+            "careOf": "Md. Abdul Karim",
+            "post": "Dhanmondi"
+          },
+          "permanentAddress": {
+            "line1": "Village: Boalmari, Union: Boalmari Sadar",
+            "division": "Dhaka",
+            "district": "Faridpur",
+            "upazila": "Boalmari",
+            "postcode": "7800",
+            "careOf": "Md. Abdul Karim",
+            "post": "Boalmari"
+          }
+        },
+        "education": [
+          {
+            "level": "SSC",
+            "exam": "Secondary School Certificate (SSC)",
+            "result": "5.00",
+            "resultType": "GPA",
+            "year": "2013",
+            "roll": "345678",
+            "registration": "1000000011",
+            "group": "Science",
+            "board": "Dhaka",
+            "institute": "Dhanmondi Government Girls' High School",
+            "organization": "Dhanmondi Government Girls' High School",
+            "duration": "5"
+          },
+          {
+            "level": "HSC",
+            "exam": "Higher Secondary Certificate (HSC)",
+            "result": "4.92",
+            "resultType": "GPA",
+            "year": "2015",
+            "roll": "456789",
+            "registration": "1000000012",
+            "group": "Science",
+            "board": "Dhaka",
+            "institute": "Holy Cross College",
+            "organization": "Holy Cross College",
+            "duration": "2"
+          },
+          {
+            "level": "Graduation",
+            "exam": "Bachelor of Business Administration (BBA)",
+            "title": "Bachelor of Business Administration",
+            "result": "3.65",
+            "resultType": "CGPA",
+            "year": "2018",
+            "roll": "1801001",
+            "registration": "2014000013",
+            "institute": "University of Dhaka",
+            "organization": "University of Dhaka",
+            "subject": "Finance",
+            "duration": "4",
+            "from": "2014",
+            "to": "2018"
+          },
+          {
+            "level": "Masters",
+            "exam": "Master of Business Administration (MBA)",
+            "title": "Master of Business Administration",
+            "result": "3.80",
+            "resultType": "CGPA",
+            "year": "2020",
+            "roll": "2002001",
+            "institute": "University of Dhaka",
+            "organization": "University of Dhaka",
+            "subject": "Finance",
+            "duration": "2",
+            "from": "2018",
+            "to": "2020"
+          },
+          {
+            "level": "Other",
+            "exam": "Chartered Accountancy (Intermediate Level)",
+            "result": "Passed",
+            "resultType": "Certificate",
+            "year": "2021",
+            "institute": "The Institute of Chartered Accountants of Bangladesh",
+            "organization": "The Institute of Chartered Accountants of Bangladesh",
+            "subject": "Accounting and Audit"
+          }
+        ],
+        "experience": [
+          {
+            "title": "Management Trainee (Finance)",
+            "company": "Unilever Bangladesh Limited",
+            "from": "2018-07",
+            "to": "2020-08",
+            "responsibilities": "Rotated through financial reporting, procurement finance and brand costing; prepared monthly variance reports.",
+            "reference": "Available on request"
+          },
+          {
+            "title": "Financial Analyst",
+            "company": "BRAC Bank Limited",
+            "from": "2020-09",
+            "to": "2023-12",
+            "responsibilities": "Prepared credit and profitability analysis, automated Excel reports with SQL extracts and supported annual budgeting.",
+            "reference": "Available on request"
+          },
+          {
+            "title": "Senior Financial Analyst",
+            "company": "Square Pharmaceuticals Ltd.",
+            "from": "2024-01",
+            "to": "Present",
+            "responsibilities": "Leads monthly management reporting, cost variance analysis and financial modelling for new product lines.",
+            "reference": "Available on request"
+          }
+        ],
+        "skills": [
+          "Financial Analysis",
+          "Microsoft Excel",
+          "SQL",
+          "Tally ERP",
+          "Budgeting",
+          "Communication"
+        ],
+        "documents": [],
+        "customFields": {
+          "experienceComputer": "Yes",
+          "experienceSatlipi": "No",
+          "professionalSummary": "Finance professional with experience in banking, FMCG costing and pharmaceutical reporting. Strong in Excel-based modelling, SQL extracts and management reporting.",
+          "languages": "Bangla (Native), English (Fluent)",
+          "certification": "Chartered Accountancy (Intermediate)",
+          "dataType": "Fictional sample data"
+        }
+      }
+    }
+  ]
+}

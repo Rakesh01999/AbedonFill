@@ -432,6 +432,7 @@ const catalog: Record<string, { en: string; bn: string }> = {
   'doc.errChooseProfile': { en: 'Choose a profile first.', bn: 'আগে একটি প্রোফাইল বেছে নিন।' },
   'doc.errChooseFile': { en: 'Choose a file to add.', bn: 'যোগ করার জন্য একটি ফাইল বেছে নিন।' },
   'doc.errTooLarge': { en: 'That file is larger than 2 MB. Please choose a smaller file.', bn: 'এই ফাইলটি ২ এমবির চেয়ে বড়। অনুগ্রহ করে ছোট ফাইল বেছে নিন।' },
+  'doc.errAddFailed': { en: 'Could not add the document: {0}', bn: 'ডকুমেন্ট যোগ করা যায়নি: {0}' },
   'doc.statusAdded': { en: 'Document added to the profile (encrypted).', bn: 'নথিটি প্রোফাইলে যোগ করা হয়েছে (এনক্রিপ্টেড)।' },
   'doc.statusDeleted': { en: 'Document removed.', bn: 'নথি সরিয়ে ফেলা হয়েছে।' },
 

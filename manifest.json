@@ -29,7 +29,8 @@
     "activeTab",
     "sidePanel",
     "scripting",
-    "alarms"
+    "alarms",
+    "nativeMessaging"
   ],
   "host_permissions": [],
   "optional_host_permissions": [

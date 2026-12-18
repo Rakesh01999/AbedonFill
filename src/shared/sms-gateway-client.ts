@@ -6,7 +6,6 @@
 
 export const DEFAULT_GATEWAY_URL = 'http://127.0.0.1:8787';
 export const GATEWAY_URL_STORAGE_KEY = 'smsGatewayUrl';
-export const GATEWAY_TOKEN_SESSION_KEY = 'smsControlToken';
 
 export interface ParsedSms {
   recognized: boolean;

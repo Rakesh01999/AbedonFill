@@ -27,6 +27,15 @@ for (let i = 0; i < args.length; i++) {
 
 const port = Number(valueOf('--port', '8787')) || 8787;
 const bindHost = hasFlag('--lan') ? '0.0.0.0' : '127.0.0.1';
+const controlToken = valueOf('--control-token', process.env.ABEDONFILL_CONTROL_TOKEN || '');
+
+if (!controlToken) {
+  console.error('Developer manual mode needs a control token.');
+  console.error('Pass --control-token <value> or set ABEDONFILL_CONTROL_TOKEN.');
+  console.error('Generate one with: node -e "console.log(require(\'node:crypto\').randomBytes(32).toString(\'base64url\'))"');
+  console.error('Ordinary users should use the Companion instead (companion/host).');
+  process.exit(1);
+}
 
 const gateway = createGateway({
   dataDir: valueOf('--data-dir', path.join(os.homedir(), '.abedonfill-sms')),
@@ -35,22 +44,20 @@ const gateway = createGateway({
   devMode: hasFlag('--dev'),
   allowedSenders: allowedSenders.length ? allowedSenders : ['16222'],
   publicHost: valueOf('--public-host', null),
+  controlToken,
   log: (message, meta) => console.log(`[gateway] ${message}${meta ? ` ${JSON.stringify(meta)}` : ''}`),
 });
 
 const { port: actualPort, baseUrl } = await gateway.start(port);
 
 console.log('');
-console.log('AbedonFill SMS Gateway is running');
-console.log('---------------------------------');
+console.log('AbedonFill SMS Gateway is running (developer manual mode)');
+console.log('---------------------------------------------------------');
 console.log(`URL:           ${baseUrl}`);
 console.log(`Bind:          ${bindHost}:${actualPort}`);
 console.log(`Dev simulator: ${gateway.devMode ? 'enabled' : 'disabled (--dev to enable)'}`);
 console.log('');
-console.log('Control token (paste into AbedonFill -> SMS Sync):');
-console.log(`  ${gateway.controlToken}`);
-console.log('');
-console.log('This token is new on every start and is never stored on disk.');
+console.log('Use the control token you supplied. It is not printed or stored.');
 if (bindHost === '127.0.0.1') {
   console.log('Phone pairing needs LAN access: restart with --lan and use the computer\'s Wi-Fi IP.');
 }

@@ -16,7 +16,6 @@ import { translate, translatef } from '@/localization/i18n';
 import type { ProfileSummary } from '@/shared/autofill-client';
 import {
   DEFAULT_GATEWAY_URL,
-  GATEWAY_TOKEN_SESSION_KEY,
   GATEWAY_URL_STORAGE_KEY,
   SmsGatewayClient,
   SmsGatewayError,
@@ -25,6 +24,11 @@ import {
   type GatewayMessage,
   type GatewayState,
 } from '@/shared/sms-gateway-client';
+import {
+  CompanionClient,
+  CompanionError,
+  type CompanionGatewayStatus,
+} from '@/shared/companion-client';
 
 declare global {
   interface Window {
@@ -74,11 +78,36 @@ const errorText = (e: unknown): string => {
   return e instanceof Error ? e.message : String(e);
 };
 
+const companionErrorText = (e: unknown): string => {
+  const code = e instanceof CompanionError ? e.code : '';
+  switch (code) {
+    case 'companion-not-installed': return translate('sms.companionMissing');
+    case 'companion-forbidden': return translate('sms.companionForbidden');
+    case 'companion-busy': return translate('sms.companionBusy');
+    case 'disconnected': return translate('sms.companionDisconnected');
+    case 'timeout': return translate('sms.companionTimeout');
+    default: return e instanceof Error ? e.message : String(e);
+  }
+};
+
+interface SmsBackend {
+  kind: 'companion' | 'manual';
+  getState: () => Promise<GatewayState>;
+  startPairing: () => Promise<unknown>;
+  sendSms: (recipient: string, body: string) => Promise<unknown>;
+  ackMessage: (id: string) => Promise<unknown>;
+  unpair: () => Promise<unknown>;
+  simulateReply: ((input: { type: 'pin' | 'confirmation'; pin?: string; userId?: string; password?: string; applicantName?: string; orgCode?: string }) => Promise<unknown>) | null;
+}
+
 export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProfile }) => {
   const [baseUrl, setBaseUrl] = React.useState(DEFAULT_GATEWAY_URL);
   const [token, setToken] = React.useState('');
   const [showToken, setShowToken] = React.useState(false);
   const [client, setClient] = React.useState<SmsGatewayClient | null>(null);
+  const [companion, setCompanion] = React.useState<CompanionClient | null>(null);
+  const [companionStatus, setCompanionStatus] = React.useState<CompanionGatewayStatus | null>(null);
+  const [lanRequested, setLanRequested] = React.useState(false);
   const [state, setState] = React.useState<GatewayState | null>(null);
   const [connectionLost, setConnectionLost] = React.useState(false);
   const [busy, setBusy] = React.useState('');
@@ -99,38 +128,73 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
 
   const qrRef = React.useRef<HTMLCanvasElement>(null);
 
-  // Restore the gateway URL (non-secret) and, if this browser session still
-  // has it, the control token (session storage only).
+  // Restore the gateway URL (non-secret). The control token is intentionally
+  // never persisted: it lives only in this component's memory.
   React.useEffect(() => {
-    Promise.all([
-      chrome.storage.local.get([GATEWAY_URL_STORAGE_KEY]),
-      chrome.storage.session.get([GATEWAY_TOKEN_SESSION_KEY]),
-    ])
-      .then(([local, session]) => {
+    chrome.storage.local.get([GATEWAY_URL_STORAGE_KEY])
+      .then((local) => {
         if (typeof local[GATEWAY_URL_STORAGE_KEY] === 'string') setBaseUrl(local[GATEWAY_URL_STORAGE_KEY]);
-        if (typeof session[GATEWAY_TOKEN_SESSION_KEY] === 'string') setToken(session[GATEWAY_TOKEN_SESSION_KEY]);
       })
       .catch(() => undefined);
   }, []);
 
-  const refresh = React.useCallback(async (target = client) => {
-    if (!target) return;
+  const backend = React.useMemo<SmsBackend | null>(() => {
+    if (companion) {
+      return {
+        kind: 'companion',
+        getState: () => companion.getGatewayState(),
+        startPairing: () => companion.startPairing(),
+        sendSms: (recipient, body) => companion.sendSms(recipient, body),
+        ackMessage: (id) => companion.ackMessage(id),
+        unpair: () => companion.unpair(),
+        simulateReply: null,
+      };
+    }
+    if (client) {
+      return {
+        kind: 'manual',
+        getState: () => client.getState(),
+        startPairing: () => client.startPairing(),
+        sendSms: (recipient, body) => client.sendSms(recipient, body),
+        ackMessage: (id) => client.ackMessage(id),
+        unpair: () => client.unpair(),
+        simulateReply: (input) => client.simulateReply(input),
+      };
+    }
+    return null;
+  }, [companion, client]);
+
+  const refresh = React.useCallback(async () => {
+    if (!backend) return;
     try {
-      const next = await target.getState();
+      const next = await backend.getState();
       setState(next);
       setConnectionLost(false);
     } catch {
-      setConnectionLost(true);
+      if (backend.kind === 'manual') setConnectionLost(true);
+      else setState(null);
     }
-  }, [client]);
+  }, [backend]);
 
   // Poll while connected so phone-side activity appears promptly.
   React.useEffect(() => {
-    if (!client) return;
+    if (!backend) return;
     let alive = true;
     const tick = async () => {
       if (!alive) return;
-      await refresh(client);
+      if (companion) {
+        try {
+          const next = await companion.status();
+          if (!alive) return;
+          setCompanionStatus(next);
+          if (next.running) await refresh();
+          else setState(null);
+        } catch {
+          // The disconnect listener updates the UI.
+        }
+      } else {
+        await refresh();
+      }
     };
     void tick();
     const interval = window.setInterval(() => { void tick(); }, 5000);
@@ -138,7 +202,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
       alive = false;
       window.clearInterval(interval);
     };
-  }, [client, refresh]);
+  }, [backend, companion, refresh]);
 
   // One-second clock for the pairing-code countdown.
   React.useEffect(() => {
@@ -170,6 +234,11 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
     clearFeedback();
     setBusy('connect');
     try {
+      if (companion) {
+        companion.disconnect();
+        setCompanion(null);
+        setCompanionStatus(null);
+      }
       const url = normalizeGatewayUrl(baseUrl);
       if (!token.trim()) throw new Error(translate('sms.errTokenRequired'));
       await ensureGatewayPermission(url);
@@ -181,7 +250,6 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
       setConnectionLost(false);
       setBaseUrl(url);
       await chrome.storage.local.set({ [GATEWAY_URL_STORAGE_KEY]: url });
-      await chrome.storage.session.set({ [GATEWAY_TOKEN_SESSION_KEY]: token.trim() });
       setStatus(translate('sms.connectedStatus'));
     } catch (e) {
       setClient(null);
@@ -198,15 +266,130 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
     setConnectionLost(false);
     setToken('');
     clearFeedback();
-    await chrome.storage.session.remove(GATEWAY_TOKEN_SESSION_KEY).catch(() => undefined);
+  };
+
+  /* ---------- Companion (Native Messaging) ---------- */
+  const wireCompanion = (c: CompanionClient) => {
+    c.onGatewayExit((code) => {
+      setCompanionStatus((previous) => ({
+        state: 'crashed',
+        running: false,
+        lan: previous?.lan ?? false,
+        port: null,
+        exitCode: code,
+      }));
+      setState(null);
+      setError(translatef('sms.gatewayCrashed', String(code)));
+    });
+    c.onDisconnect(() => {
+      setCompanion(null);
+      setCompanionStatus(null);
+      setState(null);
+    });
+  };
+
+  const connectCompanion = async () => {
+    clearFeedback();
+    setBusy('companion');
+    let candidate: CompanionClient | null = null;
+    try {
+      if (client) {
+        setClient(null);
+        setToken('');
+      }
+      candidate = await CompanionClient.connect();
+      wireCompanion(candidate);
+      setCompanion(candidate);
+      let gatewayStatus = await candidate.status();
+      // Connecting is an explicit user action, so starting the local gateway
+      // automatically here is authorized. Loopback only by default.
+      if (gatewayStatus.state === 'stopped' || gatewayStatus.state === 'crashed') {
+        gatewayStatus = await candidate.start(false);
+      }
+      setCompanionStatus(gatewayStatus);
+      setLanRequested(gatewayStatus.lan);
+      if (gatewayStatus.running) setState(await candidate.getGatewayState());
+      setStatus(translate('sms.companionConnected'));
+    } catch (e) {
+      candidate?.disconnect();
+      setCompanion(null);
+      setCompanionStatus(null);
+      setState(null);
+      setError(companionErrorText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const startCompanionGateway = async () => {
+    if (!companion) return;
+    clearFeedback();
+    setBusy('gateway-start');
+    try {
+      const gatewayStatus = await companion.start(lanRequested);
+      setCompanionStatus(gatewayStatus);
+      setLanRequested(gatewayStatus.lan);
+      await refresh();
+      setStatus(translate('sms.gatewayStarted'));
+    } catch (e) {
+      setError(companionErrorText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const stopCompanionGateway = async () => {
+    if (!companion) return;
+    clearFeedback();
+    setBusy('gateway-stop');
+    try {
+      const gatewayStatus = await companion.stop();
+      setCompanionStatus(gatewayStatus);
+      setState(null);
+      setStatus(translate('sms.gatewayStopped'));
+    } catch (e) {
+      setError(companionErrorText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const refreshCompanion = async () => {
+    if (!companion) return;
+    clearFeedback();
+    setBusy('companion-refresh');
+    try {
+      const gatewayStatus = await companion.status();
+      setCompanionStatus(gatewayStatus);
+      if (gatewayStatus.running) {
+        await refresh();
+      } else {
+        setState(null);
+      }
+      setStatus(translate('sms.refreshed'));
+    } catch (e) {
+      setError(companionErrorText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const disconnectCompanion = () => {
+    const current = companion;
+    setCompanion(null);
+    setCompanionStatus(null);
+    setState(null);
+    setLanRequested(false);
+    clearFeedback();
+    current?.disconnect();
   };
 
   const startPairing = async () => {
-    if (!client) return;
+    if (!backend) return;
     clearFeedback();
     setBusy('pairing');
     try {
-      await client.startPairing();
+      await backend.startPairing();
       await refresh();
       setStatus(translate('sms.pairingReady'));
     } catch (e) {
@@ -217,11 +400,11 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
   };
 
   const unpair = async () => {
-    if (!client) return;
+    if (!backend) return;
     setBusy('unpair');
     clearFeedback();
     try {
-      await client.unpair();
+      await backend.unpair();
       setConfirmUnpair(false);
       await refresh();
       setStatus(translate('sms.unpaired'));
@@ -233,7 +416,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
   };
 
   const sendSms = async () => {
-    if (!client) return;
+    if (!backend) return;
     clearFeedback();
     if (!/^\+?[0-9]{3,15}$/.test(recipient.trim())) {
       setError(translate('sms.errRecipient'));
@@ -245,7 +428,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
     }
     setBusy('send');
     try {
-      await client.sendSms(recipient.trim(), smsBody.trim());
+      await backend.sendSms(recipient.trim(), smsBody.trim());
       setSmsBody('');
       setSendConfirm(false);
       setStatus(translate('sms.queued'));
@@ -258,11 +441,11 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
   };
 
   const discardMessage = async (message: GatewayMessage) => {
-    if (!client) return;
+    if (!backend) return;
     setBusy(`discard:${message.id}`);
     clearFeedback();
     try {
-      await client.ackMessage(message.id);
+      await backend.ackMessage(message.id);
       await refresh();
     } catch (e) {
       setError(errorText(e));
@@ -272,7 +455,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
   };
 
   const saveMessageToProfile = async (message: GatewayMessage) => {
-    if (!client) return;
+    if (!backend) return;
     if (!saveTarget) {
       setError(translate('sms.errChooseProfile'));
       return;
@@ -285,7 +468,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
     clearFeedback();
     try {
       await onSaveToProfile(saveTarget, fields);
-      await client.ackMessage(message.id);
+      await backend.ackMessage(message.id);
       await refresh();
       setStatus(translate('sms.savedToProfile'));
     } catch (e) {
@@ -296,11 +479,11 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
   };
 
   const simulate = async () => {
-    if (!client) return;
+    if (!backend?.simulateReply) return;
     setBusy('simulate');
     clearFeedback();
     try {
-      await client.simulateReply({
+      await backend.simulateReply({
         type: devType,
         pin: devPin,
         userId: devUserId,
@@ -342,6 +525,19 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
     return rows;
   };
 
+  const extensionId = chrome.runtime.id;
+  const gatewayStateLabel = (gatewayState?: string): string =>
+    translate(`sms.gatewayState.${gatewayState || 'stopped'}`);
+  const gatewayTag = companion
+    ? companionStatus?.state === 'running'
+      ? { cls: 'tag--ok', text: translate('sms.statusConnected') }
+      : { cls: 'tag--warn', text: gatewayStateLabel(companionStatus?.state) }
+    : client
+      ? state && !connectionLost
+        ? { cls: 'tag--ok', text: translate('sms.statusConnected') }
+        : { cls: 'tag--warn', text: connectionLost ? translate('sms.statusOffline') : translate('sms.statusDisconnected') }
+      : { cls: 'tag--muted', text: translate('sms.statusDisconnected') };
+
   return (
     <div className="main-inner">
       <header className="page-head">
@@ -367,78 +563,151 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
             <h2 className="card-title" style={{ margin: 0 }}>{translate('sms.gatewayTitle')}</h2>
             <p className="card-sub" style={{ margin: '3px 0 0' }}>{translate('sms.gatewaySub')}</p>
           </div>
-          <span className={`tag ${client && state && !connectionLost ? 'tag--ok' : client ? 'tag--warn' : 'tag--muted'}`}>
-            {connectionLost ? translate('sms.statusOffline') : state ? translate('sms.statusConnected') : translate('sms.statusDisconnected')}
-          </span>
+          <span className={`tag ${gatewayTag.cls}`}>{gatewayTag.text}</span>
         </div>
 
-        <div className="form-grid" style={{ marginTop: 12 }}>
-          <div className="field field--full">
-            <label>
-              <span className="field__label-text">{translate('sms.urlLabel')}</span>
-              <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={DEFAULT_GATEWAY_URL} spellCheck={false} />
-            </label>
-            <span className="field-hint">{translate('sms.urlHint')}</span>
-          </div>
-          <div className="field field--full">
-            <label>
-              <span className="field__label-text">{translate('sms.tokenLabel')}</span>
-              <div style={{ position: 'relative' }}>
-                <input
-                  className="input"
-                  type={showToken ? 'text' : 'password'}
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={translate('sms.tokenPlaceholder')}
-                  autoComplete="off"
-                  spellCheck={false}
-                  style={{ paddingRight: 64 }}
-                />
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  onClick={() => setShowToken((v) => !v)}
-                  style={{ position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)' }}
-                >
-                  {showToken ? translate('sms.hide') : translate('sms.show')}
-                </button>
-              </div>
-            </label>
-            <span className="field-hint">{translate('sms.tokenHint')}</span>
-          </div>
-        </div>
-
-        <div className="btn-row" style={{ marginTop: 12 }}>
-          {!client ? (
-            <button type="button" className="btn btn--primary" onClick={() => void connect()} disabled={busy === 'connect'}>
-              {busy === 'connect' ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.plug} className="icon--sm" />}
-              {translate('sms.connectBtn')}
-            </button>
-          ) : (
-            <>
-              <button type="button" className="btn btn--secondary" onClick={() => void refresh()} disabled={!!busy}>
-                <Icon path={I.refresh} className="icon--sm" />{translate('sms.refreshBtn')}
-              </button>
-              <button type="button" className="btn btn--danger" onClick={() => void disconnect()}>
-                <Icon path={I.x} className="icon--sm" />{translate('sms.disconnectBtn')}
-              </button>
-            </>
-          )}
-        </div>
-
-        {!client && <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sms.hostPermissionHint')}</p>}
-
-        <details className="acc" style={{ marginTop: 12 }}>
-          <summary>{translate('sms.setupTitle')}<span className="chev"><Icon path={I.chevron} className="icon--sm" /></span></summary>
-          <div className="acc-body">
-            <p className="hint" style={{ margin: 0, whiteSpace: 'pre-line' }}>{translate('sms.setupText')}</p>
-            <div className="doc-row" style={{ marginTop: 8 }}>
-              <code>cd companion/sms-gateway && node server.mjs --lan</code>
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => void copyText('cd companion/sms-gateway && node server.mjs --lan')}>
-                <Icon path={I.copy} className="icon--sm" />{translate('sms.copy')}
+        {/* Companion (recommended): no terminal, no token handling. */}
+        {!companion ? (
+          <>
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button type="button" className="btn btn--primary" onClick={() => void connectCompanion()} disabled={busy === 'companion'}>
+                {busy === 'companion' ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.plug} className="icon--sm" />}
+                {translate('sms.connectCompanion')}
               </button>
             </div>
-            <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sms.setupNote')}</p>
+            <div className="setup-box">
+              <p className="notice__title" style={{ margin: 0 }}>{translate('sms.companionSetupTitle')}</p>
+              <ol className="setup-list">
+                <li>{translate('sms.companionStep1')}</li>
+                <li>
+                  {translate('sms.companionStep2')}
+                  <span className="doc-row" style={{ marginTop: 6 }}>
+                    <code>{extensionId}</code>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => void copyText(extensionId)}>
+                      <Icon path={I.copy} className="icon--sm" />{translate('sms.copy')}
+                    </button>
+                  </span>
+                </li>
+                <li>{translate('sms.companionStep3')}</li>
+              </ol>
+              <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sms.companionNoTerminal')}</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="doc-row" style={{ marginTop: 12 }}>
+              <span>
+                <strong>{translate('sms.companionConnected')}</strong>
+                <span className="muted"> · {gatewayStateLabel(companionStatus?.state)}</span>
+              </span>
+              <span className={`tag ${companionStatus?.state === 'running' ? 'tag--ok' : 'tag--warn'}`}>
+                {companionStatus?.state === 'running' ? translate('sms.statusConnected') : gatewayStateLabel(companionStatus?.state)}
+              </span>
+            </div>
+
+            <div className="btn-row" style={{ marginTop: 10 }}>
+              {companionStatus?.running ? (
+                <button type="button" className="btn btn--danger" onClick={() => void stopCompanionGateway()} disabled={!!busy}>
+                  {busy === 'gateway-stop' ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.x} className="icon--sm" />}
+                  {translate('sms.stopGatewayBtn')}
+                </button>
+              ) : (
+                <button type="button" className="btn btn--primary" onClick={() => void startCompanionGateway()} disabled={!!busy}>
+                  {busy === 'gateway-start' ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.plug} className="icon--sm" />}
+                  {translate('sms.startGatewayBtn')}
+                </button>
+              )}
+              <button type="button" className="btn btn--secondary" onClick={() => void refreshCompanion()} disabled={!!busy}>
+                <Icon path={I.refresh} className="icon--sm" />{translate('sms.refreshBtn')}
+              </button>
+              <button type="button" className="btn btn--danger" onClick={disconnectCompanion}>
+                <Icon path={I.x} className="icon--sm" />{translate('sms.disconnectBtn')}
+              </button>
+            </div>
+
+            <label className="check-row" style={{ marginTop: 12 }}>
+              <input type="checkbox" checked={lanRequested} onChange={(e) => setLanRequested(e.target.checked)} />
+              {translate('sms.lanToggle')}
+            </label>
+            <p className="hint" style={{ margin: '4px 0 0' }}>{translate('sms.lanHint')}</p>
+
+            {companionStatus?.running && companionStatus.lan !== lanRequested && (
+              <div className="notice" role="alert" style={{ marginTop: 10 }}>
+                <span className="notice__icon" aria-hidden="true"><Icon path={I.alert} /></span>
+                <div className="notice__body">
+                  <p className="notice__title">{translate('sms.lanRestartTitle')}</p>
+                  <p className="notice__text">{translate('sms.lanRestartText')}</p>
+                  <div className="btn-row" style={{ marginTop: 8 }}>
+                    <button type="button" className="btn btn--primary btn--sm" onClick={() => void startCompanionGateway()} disabled={!!busy}>
+                      {translate('sms.restartGateway')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Developer-only manual gateway mode. */}
+        <details className="acc" style={{ marginTop: 14 }}>
+          <summary>{translate('sms.developerMode')}<span className="chev"><Icon path={I.chevron} className="icon--sm" /></span></summary>
+          <div className="acc-body">
+            <p className="hint" style={{ marginTop: 0 }}>{translate('sms.developerModeHint')}</p>
+            <div className="form-grid">
+              <div className="field field--full">
+                <label>
+                  <span className="field__label-text">{translate('sms.urlLabel')}</span>
+                  <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={DEFAULT_GATEWAY_URL} spellCheck={false} />
+                </label>
+                <span className="field-hint">{translate('sms.urlHint')}</span>
+              </div>
+              <div className="field field--full">
+                <label>
+                  <span className="field__label-text">{translate('sms.tokenLabel')}</span>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      className="input"
+                      type={showToken ? 'text' : 'password'}
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      placeholder={translate('sms.tokenPlaceholder')}
+                      autoComplete="off"
+                      spellCheck={false}
+                      style={{ paddingRight: 64 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      onClick={() => setShowToken((v) => !v)}
+                      style={{ position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)' }}
+                    >
+                      {showToken ? translate('sms.hide') : translate('sms.show')}
+                    </button>
+                  </div>
+                </label>
+                <span className="field-hint">{translate('sms.tokenHint')}</span>
+              </div>
+            </div>
+
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              {!client ? (
+                <button type="button" className="btn btn--secondary" onClick={() => void connect()} disabled={busy === 'connect' || !!companion}>
+                  {busy === 'connect' ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.plug} className="icon--sm" />}
+                  {translate('sms.connectManual')}
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn btn--secondary" onClick={() => void refresh()} disabled={!!busy}>
+                    <Icon path={I.refresh} className="icon--sm" />{translate('sms.refreshBtn')}
+                  </button>
+                  <button type="button" className="btn btn--danger" onClick={() => void disconnect()}>
+                    <Icon path={I.x} className="icon--sm" />{translate('sms.disconnectBtn')}
+                  </button>
+                </>
+              )}
+            </div>
+            {companion && <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sms.disconnectCompanionFirst')}</p>}
+            {client && <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sms.manualConnected')}</p>}
           </div>
         </details>
       </div>
@@ -448,7 +717,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
         <h2 className="card-title">{translate('sms.pairTitle')}</h2>
         <p className="card-sub">{translate('sms.pairSub')}</p>
 
-        {client && state && (
+        {backend && state && (
           <>
             {state.devices.length > 0 ? (
               <div className="stack">
@@ -543,7 +812,8 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
             )}
           </>
         )}
-        {!client && <p className="hint" style={{ margin: 0 }}>{translate('sms.connectFirst')}</p>}
+        {!backend && <p className="hint" style={{ margin: 0 }}>{translate('sms.connectFirst')}</p>}
+        {backend && !state && <p className="hint" style={{ margin: 0 }}>{translate('sms.gatewayStoppedHint')}</p>}
       </div>
 
       {/* ---------- send ---------- */}
@@ -584,7 +854,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
           </div>
         ) : (
           <div className="btn-row" style={{ marginTop: 12 }}>
-            <button type="button" className="btn btn--primary" onClick={() => setSendConfirm(true)} disabled={!client || !smsBody.trim()}>
+            <button type="button" className="btn btn--primary" onClick={() => setSendConfirm(true)} disabled={!backend || !smsBody.trim()}>
               <Icon path={I.send} className="icon--sm" />{translate('sms.sendBtn')}
             </button>
             <span className="tag tag--muted">{translatef('sms.pendingJobs', String(pendingJobs))}</span>
@@ -676,7 +946,7 @@ export const SmsSyncPage: React.FC<SmsSyncPageProps> = ({ profiles, onSaveToProf
       </div>
 
       {/* ---------- developer simulator ---------- */}
-      {client && state?.devMode && (
+      {backend?.simulateReply && state?.devMode && (
         <details className="acc">
           <summary>
             <Icon path={I.flask} className="icon" /> {translate('sms.devTitle')}

@@ -1,181 +1,97 @@
 # AbedonFill
 
-A privacy-first, local-first Chrome extension that autofills job-application
-forms from your own encrypted profile vault.
+AbedonFill is a privacy-first Chrome extension that autofills job-application forms from your own encrypted profile vault. Enter your details once and reuse them across government portals, corporate career sites, international job boards and freelance platforms.
 
-## 1. The problem
+## Install (ordinary users)
 
-Applying for jobs means entering the same information over and over: name,
-contact details, address, date of birth, identity numbers, education, work
-history and documents. Every employer or portal has a different form, and most
-of them are long.
+**Download the latest release:** https://github.com/Rakesh01999/AbedonFill/releases
 
-## 2. Who experiences it
+**Follow the illustrated guide:** [docs/INSTALLATION.md](docs/INSTALLATION.md) (screenshots included)
 
-Anyone applying at scale: fresh graduates, experienced professionals,
-government-portal applicants and people applying across several countries. The
-repetition is worse for applicants who use more than one CV version or who
-apply through both corporate sites and public-sector portals.
+The short version:
 
-## 3. A real application workflow
+1. **Download** `AbedonFill-vX.Y.Z-chrome.zip` from the Releases page.
+2. **Extract** the ZIP (right-click → *Extract All* on Windows).
+3. **Install** it in Chrome: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the extracted folder that contains `manifest.json`.
 
-A candidate finds ten suitable jobs in a week. Each application asks for the
-same details, often split across several pages: personal info, address,
-education rows, experience rows, and sometimes a NID/passport gate that reveals
-another field. Re-typing is slow, and a typo in a phone number or GPA can
-invalidate an application.
+You do **not** need Node.js, npm, a terminal or the source code.
 
-## 4. Why manual entry is friction
+> No release is published yet. If the Releases page is empty, use the [developer installation](docs/INSTALLATION.md#13-developer-installation) until the first release is published.
 
-- Repeated typing across unrelated forms.
-- Different field names, labels and languages for the same data.
-- Conditional sections that appear only after a select or checkbox.
-- Education/experience sections that start with one row and need more.
-- Sensitive fields copied into pages you may not trust with the whole vault.
+## What it does
 
-## 5. How AbedonFill helps
+Job applications ask for the same information again and again: name, contact details, address, date of birth, identity numbers, education, work history and documents. AbedonFill keeps that information in a local encrypted vault, inspects each application form, matches its fields and fills the eligible ones in one click.
 
-You keep one or more profiles in an encrypted local vault. When you open a job
-form, AbedonFill inspects the page, matches its fields against your profile,
-classifies each match, and fills the eligible ones in one action. Nothing is
-sent to a server, and the form is never submitted for you.
-
-It is a general autofill engine, not a Bangladesh-only tool. The Teletalk
-adapter is one regional integration that adds exact field mapping for that
-portal; the same engine works on ordinary forms anywhere.
+- **One-click Autofill** from the popup, with a results summary (filled / skipped / failed / excluded).
+- **Universal field detection**: labels, ARIA attributes, placeholders, names, ids, autocomplete, input types, shadow roots and frames.
+- **Confidence-based matching** with explicit review for sensitive fields.
+- **Multi-profile vault** with encrypted profiles, documents and a job-application tracker.
+- **Convenience Mode** (default, no password on this device) or **Protected Mode** (passphrase), plus optional **Auto-Lock**.
+- **Encrypted backup/restore** and versioned JSON import/export with previews.
+- **Local CV/PDF import** with on-demand OCR.
+- **English/Bangla UI**, popup, options page and side panel.
+- **Optional SMS Sync** through a local gateway and a Windows Companion host.
+- **Regional adapter** for Bangladesh's Teletalk/NDR portal; the general engine is not limited to Bangladesh.
 
 ```mermaid
 flowchart TD
-  A[User opens a job application] --> B[Open the AbedonFill popup]
-  B --> C{Vault unlocked?}
-  C -- No --> D[Enter passphrase or create the vault]
-  D --> E[Select a profile]
-  C -- Yes --> E
-  E --> F[Click Autofill this page]
-  F --> G[Content script inspects the page]
-  G --> H{Fields detected?}
-  H -- No --> I[Show 'no fields found']
-  H -- Yes --> J[Match fields and build a fill plan]
-  J --> K[Write Confirmed entries]
-  K --> L[Sensitive and low-confidence fields are left for manual review]
-  K --> M[Results drawer: filled / skipped / failed / excluded]
-  L --> N[User reviews and submits the form]
-  M --> N
+  A[Open a job application] --> B[Open the popup and pick a profile]
+  B --> C[Click Autofill this page]
+  C --> D[Inspect the page and match fields]
+  D --> E[Fill confident fields]
+  D --> F[Sensitive or unsure fields stay for manual review]
+  E --> G[Results summary]
+  G --> H[You review and submit the form yourself]
 ```
 
-## 6. How a user interacts with it
+## Privacy and architecture
 
-1. Install the extension and open the popup.
-2. Create a vault with a passphrase (12+ characters) and add a profile in
-   Options → Profiles.
-3. On a job page, open the popup and click **Autofill this page**.
-4. Grant host access if Chrome asks (one click, per origin).
-5. Review the results drawer, fill anything that was skipped, and submit the
-   form yourself.
+- **Local-first:** no servers, telemetry or cloud sync. The optional SMS gateway runs on your own machine.
+- **Encrypted at rest:** AES-256-GCM in IndexedDB, with the key held only by the extension's service worker.
+- **Least privilege:** no broad host access by default; site access is requested when you click Autofill.
+- **Vault-free content script:** the code that touches the web page never sees your vault.
+- **No auto-submit:** AbedonFill never submits an application for you.
 
-Options contains the rest: profiles, applications tracker, documents, vault and
-security settings, backup/restore, supported sites, SMS Sync, language and
-privacy information. The side panel offers an inspect/review flow with per-site
-field mapping.
+Read [ARCHITECTURE.md](docs/ARCHITECTURE.md), [SECURITY.md](docs/SECURITY.md) and [PRIVACY.md](docs/PRIVACY.md).
 
-## 7. What happens after you click Autofill
+## Supported platforms
 
-1. The content script is injected and inspects visible fields (including open
-   shadow roots and frames).
-2. The matcher scores every field using label, name, id, placeholder,
-   autocomplete, option text and input type; the Teletalk adapter can override a
-   match on that portal.
-3. The fill planner validates values (dates, emails, dropdown options,
-   maxLength) and classifies each field as `Confirmed`, `Needs review` or
-   `Skipped`. Password, CAPTCHA, OTP, payment, file and hidden fields are always
-   excluded.
-4. The popup applies its one-click policy (high-confidence `Needs review`
-   entries are approved) and sends the plan back to the worker.
-5. The worker loads your profile from the vault and forwards approved entries
-   to the content script, which writes them with native setters and dispatches
-   normal input/change events.
-6. The results drawer reports counts and groups (filled, skipped, unmatched,
-   failed, excluded) without showing your values. Up to two bounded follow-up
-   passes handle sections that appeared after a selection.
+- Chrome/Chromium (Manifest V3). No Firefox or Safari build.
+- Windows for the optional Native Messaging Companion. macOS/Linux hosts are not implemented.
+- The Android SMS companion is a separate project; it has not been distributed or device-tested.
 
-## 8. How your information is protected
+## Known limitations
 
-- AES-256-GCM encryption at rest in IndexedDB, with the key derived by
-  PBKDF2-SHA-256 (100,000 iterations, per-vault salt).
-- The key lives only in the extension service worker. Pages talk to the worker;
-  the content script that touches the page never sees the vault.
-- **Convenience Mode** (default) reopens the vault with a device-bound key;
-  **Protected Mode** requires your passphrase after a worker restart. Auto-Lock
-  is optional and independent.
-- No servers, telemetry or cloud sync. The optional SMS gateway runs on your
-  own machine. See [docs/SECURITY.md](docs/SECURITY.md) and the unchanged
-  [docs/PRIVACY.md](docs/PRIVACY.md).
-
-## 9. Available capabilities
-
-- One-click Autofill with results tracking.
-- Multi-profile encrypted vault; Protected and Convenience modes; optional
-  Auto-Lock.
-- Encrypted documents, encrypted application tracker.
-- Encrypted backup/restore (v1 compatible) and versioned JSON import/export
-  with preview and duplicate handling.
-- Local CV/PDF import with on-demand OCR.
-- Teletalk adapter (including NDR forms).
-- SMS Sync through a local gateway and a Windows Companion host (optional).
-- English/Bangla UI; popup, options page and side panel.
-
-## 10. Actual limitations
-
-- Not every form is supported: CAPTCHA, OTP, payment and file-upload fields are
-  excluded; some custom widgets cannot be filled.
-- Matching is heuristic. Check the results; do not assume every field was filled
-  correctly.
+- Heuristic matching: not every form or widget is supported; CAPTCHA, OTP, payment and file-upload fields are excluded.
 - Argon2id is declared but not implemented; PBKDF2 is the only KDF.
-- Recovery shares are shown but do not currently restore access without the
-  original passphrase.
-- Documents are not included in encrypted backups (metadata only).
-- The Android SMS companion has not been built or tested on a device here; the
-  Native Companion is Windows-only.
-- OCR accuracy on real scanned documents is unverified.
-- The automated vault test suites are currently unreliable (IndexedDB mock).
+- Recovery shares do not currently restore access without the original passphrase.
+- Documents are metadata-only in encrypted backups.
+- OCR accuracy on real scans and the Android/SMS hardware flow are unverified.
+- The automated vault test suites are currently unreliable (IndexedDB mock). See [TASKS.md](docs/TASKS.md).
 
-## 11. Install and start
+## For developers
 
-There is no Chrome Web Store listing yet; load the unpacked build:
+Setup, build, tests, extension loading, packaging and troubleshooting:
 
-1. `npm install`
-2. `npm run build`
-3. `chrome://extensions` → Developer mode → **Load unpacked** → select `dist/`
-4. Open the popup, create the vault, add a profile in Options, then use
-   **Autofill this page** on a job form.
-
-Requires Chrome/Chromium (Manifest V3). For local `file://` pages, enable
-"Allow access to file URLs" and grant the `file://` host permission.
-
-## 12. Build and test
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 
 ```bash
 npm install
-npm run build        # tsc + app build + content-script build -> dist/
-npm run dev          # Vite dev server
-npm test             # Vitest unit tests
-npm run test:gateway # SMS gateway tests
-npx playwright test  # e2e tests
-npx tsc --noEmit     # typecheck
+npm run build      # -> dist/ (load dist/ unpacked)
+npm test
+npx playwright test
+npm run test:gateway
 ```
 
-Current test baseline: `npm test` is not fully green (32 of 276 tests fail,
-mostly vault suites against the IndexedDB mock); see
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#6-tests) and
-[docs/TASKS.md](docs/TASKS.md) P0. The full build, typecheck and the gateway
-tests pass.
+The release workflow (`.github/workflows/release.yml`) builds and publishes `AbedonFill-vX.Y.Z-chrome.zip` plus a SHA-256 checksum when a `vX.Y.Z` tag is pushed.
 
 ## Documentation
 
+- [docs/INSTALLATION.md](docs/INSTALLATION.md) — illustrated installation guide
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — as-built architecture and diagrams
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — setup, build, test, troubleshooting
-- [docs/SECURITY.md](docs/SECURITY.md) — threat model, controls, findings
-- [docs/TASKS.md](docs/TASKS.md) — remaining roadmap and release blockers
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — build, test and contribution workflow
+- [docs/SECURITY.md](docs/SECURITY.md) — threat model, controls and open findings
+- [docs/TASKS.md](docs/TASKS.md) — roadmap and release blockers
 - [docs/PRD.md](docs/PRD.md) — product requirements intent
 - [docs/PRIVACY.md](docs/PRIVACY.md) — privacy policy
 

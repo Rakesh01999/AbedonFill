@@ -3,25 +3,24 @@
 ## Current Support
 
 ### Teletalk (Government Job Portal)
-- **Domains**: `teletalk.gov.bd`, `www.teletalk.gov.bd`
+- **Domains**: `teletalk.gov.bd`, `www.teletalk.gov.bd`, `teletalk.com.bd`
 - **Adapter**: `TeletalkAdapter` in `src/autofill/adapters/teletalk/teletalk.adapter.ts`
 - **Capabilities**:
   - Repeated sections (education, experience)
   - Dependent dropdowns
-  - Custom date picker support
-  - Bangla/English bilingual label mapping
+  - Custom date picker support (declared flag)
+  - Exact Teletalk form-name mapping, including indexed `job[n][…]` rows
+  - Yes/No gate selects for NID / birth registration / passport
+  - GPA/CGPA result-type normalization
   - Field injection via domId, name, or aria-label
 
 ## Adapter Details
 
 ### TeletalkAdapter
-- **Version**: 1.0.0
+- **Version**: 1.1.0
 - **Support Status**: supported
-- **Declared Domains**: teletalk.gov.bd, www.teletalk.gov.bd
-- **Enhancement**: `enhanceMatchCandidate` rewrites the matched alias to the Teletalk form-name alias for known canonicals (it does not change the canonical key):
-  - Personal: fullName→full_name, nameEn→english name, dateOfBirth→dob, nidNo→nid_no, mobile→mobile, email→email, gender→gender, nationality→nationality, presentAddress→present_address, permanentAddress→permanent_address, division/district/upazila/postcode→same
-  - Education: sscExam→ssc_exam, hscExam→hsc_exam, graExam→gra_exam, masExam→mas_exam
-  - Experience: experienceComputer→other_exp[0][value], experienceSatlipi→other_exp[1][value]
+- **Declared Domains**: teletalk.gov.bd, www.teletalk.gov.bd, teletalk.com.bd
+- **Enhancement**: `enhanceMatchCandidate` resolves the descriptor's real Teletalk form name through `TELETALK_EXACT_FIELD_MAP` (`teletalk-mapping.ts`) and `TELETALK_SELECT_GATES`, and maps it directly to a canonical field with confidence ≥ 0.98. `normalizeFillValue` maps GPA/CGPA to the scale offered by the result-type select.
 - **Injection**: `injectFillValue` supports domId, name, and aria-label-based field discovery. Note: the content-script writer does not currently call `injectFillValue` (it writes `Confirmed` fill-plan entries itself), and the `customDatePicker` capability is a declared flag with no dedicated date-picker interaction code yet.
 
 ## Portal Form Patterns

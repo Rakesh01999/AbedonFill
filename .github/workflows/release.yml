@@ -1,0 +1,104 @@
+name: Release
+
+# Builds the Chrome extension from a version tag, validates the archive and
+# publishes the ZIP + SHA-256 checksum as GitHub Release assets.
+# Usage (by the repository owner, later): create and push a tag like v0.1.0
+# after updating manifest.json/package.json to the same version.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Verify tag matches manifest version
+        run: |
+          VERSION="$(node -p "require('./manifest.json').version")"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match manifest.json version v${VERSION}"
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Package extension
+        run: |
+          mkdir -p release
+          # Zip the CONTENTS of dist/ so manifest.json is at the archive root.
+          (cd dist && zip -r -q "../release/AbedonFill-v${VERSION}-chrome.zip" .)
+          cd release
+          sha256sum "AbedonFill-v${VERSION}-chrome.zip" > "AbedonFill-v${VERSION}-chrome.zip.sha256"
+
+      - name: Validate release archive
+        run: |
+          ARCHIVE="release/AbedonFill-v${VERSION}-chrome.zip"
+          test -f "$ARCHIVE"
+          mkdir -p validate
+          unzip -q "$ARCHIVE" -d validate
+          test -f validate/manifest.json
+          test -f validate/assets/content.js
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const root = "validate";
+            const m = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+            const refs = [
+              m.background?.service_worker,
+              m.action?.default_popup,
+              m.options_page,
+              m.side_panel?.default_path,
+              ...Object.values(m.icons ?? {}),
+              ...Object.values(m.action?.default_icon ?? {}),
+              "assets/content.js",
+            ].filter(Boolean);
+            const missing = refs.filter((r) => !fs.existsSync(path.join(root, r)));
+            if (missing.length) {
+              console.error("Missing manifest resources:", missing.join(", "));
+              process.exit(1);
+            }
+            if (fs.readdirSync(root).some((n) => /^(package(-lock)?\.json|tests?|node_modules)$/.test(n))) {
+              console.error("Development files leaked into the release archive");
+              process.exit(1);
+            }
+            console.log(`Archive OK: ${refs.length} manifest resources present`);
+          '
+          cd release
+          sha256sum -c "AbedonFill-v${VERSION}-chrome.zip.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbedonFill-v${{ env.VERSION }}-chrome
+          path: release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "release/AbedonFill-v${VERSION}-chrome.zip" \
+            "release/AbedonFill-v${VERSION}-chrome.zip.sha256" \
+            --title "AbedonFill ${GITHUB_REF_NAME}" \
+            --generate-notes

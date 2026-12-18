@@ -4,62 +4,66 @@ import { TeletalkAdapter } from '@/autofill/adapters/teletalk/teletalk.adapter';
 import { MatchCandidate } from '@/autofill/matching/matcher';
 import { FieldDescriptor } from '@/autofill/detection/inspector';
 
-test('Teletalk adapter E2E: enhanceMatchCandidate bilingual mapping', async ({ }) => {
+test('Teletalk adapter E2E: enhanceMatchCandidate exact form-name mapping', async ({ }) => {
   const adapter = new TeletalkAdapter();
 
-  // Test Teletalk-specific alias mapping
-  // Education section aliases
-  const educationCandidate: MatchCandidate = {
-    id: 'test-1',
-    domain: 'teletalk.gov.bd',
-    canonical: 'exam',
-    label: 'Exam Type',
-    type: 'education',
-    value: '',
+  const baseDescriptor: FieldDescriptor = {
+    id: 'field-1',
+    label: '',
+    name: null,
+    domId: null,
+    placeholder: null,
+    type: 'text',
+    required: false,
+    disabled: false,
+    readonly: false,
+    options: null,
   };
 
-  const result = adapter.enhanceMatchCandidate(educationCandidate, {});
-  expect(result.alias).toBe('exam_type');
-
-  // Personal field aliases
-  const personalCandidate: MatchCandidate = {
-    id: 'test-2',
-    domain: 'teletalk.gov.bd',
-    canonical: 'fullName',
-    label: 'Full Name',
-    type: 'personal',
-    value: '',
+  const candidate: MatchCandidate = {
+    canonical: 'unknown',
+    alias: 'unknown',
+    confidence: 0.5,
+    source: 'label',
   };
 
-  const personalResult = adapter.enhanceMatchCandidate(personalCandidate, {});
-  expect(personalResult.alias).toBe('full_name');
+  // A real Teletalk name maps straight to the canonical field.
+  const personal = adapter.enhanceMatchCandidate(candidate, {}, {
+    ...baseDescriptor,
+    name: 'name',
+  });
+  expect(personal.canonical).toBe('fullName');
+  expect(personal.confidence).toBeGreaterThanOrEqual(0.98);
 
-  // Experience section aliases
-  const experienceCandidate: MatchCandidate = {
-    id: 'test-3',
-    domain: 'teletalk.gov.bd',
-    canonical: 'company',
-    label: 'Company Name',
-    type: 'experience',
-    value: '',
-  };
+  // Education fields use the exact form-name map.
+  const education = adapter.enhanceMatchCandidate(candidate, {}, {
+    ...baseDescriptor,
+    name: 'ssc_exam',
+  });
+  expect(education.canonical).toBe('sscExam');
 
-  const experienceResult = adapter.enhanceMatchCandidate(experienceCandidate, {});
-  expect(experienceResult.alias).toBe('employer_name');
+  // Yes/No select gates map to the boolean gate field, not the number.
+  const gate = adapter.enhanceMatchCandidate(candidate, {}, {
+    ...baseDescriptor,
+    type: 'select',
+    name: 'nid',
+  });
+  expect(gate.canonical).toBe('hasNid');
 
-  // Unknown canonical (no alias mapping)
-  const unknownCandidate: MatchCandidate = {
-    id: 'test-4',
-    domain: 'teletalk.gov.bd',
-    canonical: 'unknown_field',
-    label: 'Unknown Field',
-    type: 'personal',
-    value: '',
-  };
+  // Indexed job rows are resolved by pattern.
+  const jobRow = adapter.enhanceMatchCandidate(candidate, {}, {
+    ...baseDescriptor,
+    name: 'job[0][organization]',
+  });
+  expect(jobRow.canonical).toBe('organization');
 
-  const unknownResult = adapter.enhanceMatchCandidate(unknownCandidate, {});
-  expect(unknownResult.alias).toBeUndefined();
-  expect(unknownResult).toEqual(unknownCandidate);
+  // Without a descriptor, or for an unknown name, the candidate is unchanged.
+  expect(adapter.enhanceMatchCandidate(candidate, {})).toEqual(candidate);
+  const unknown = adapter.enhanceMatchCandidate(candidate, {}, {
+    ...baseDescriptor,
+    name: 'not_a_teletalk_field',
+  });
+  expect(unknown).toEqual(candidate);
 });
 
 test('Teletalk adapter E2E: injectFillValue DOM interaction', async ({ }) => {

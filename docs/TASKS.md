@@ -25,6 +25,18 @@
 - [x] **NM-03:** Companion installer and Windows release packaging (Native Messaging registration, no Node.js install for users).
 - [ ] **NM-04:** macOS/Linux Native Messaging hosts and installers.
 - [x] **SMP-01:** Marked synthetic sample profiles with explicit load/remove.
+- [x] **AFE-09:** Generic DOM detection across shadow roots, visibility, labels, autocomplete and frames.
+- [x] **AFE-10:** Composite-signal matching with type/context awareness and one best candidate per field.
+- [x] **AFE-11:** Reliable DOM writing (native setters, radios/checkboxes/selects, contenteditable, dates, failure reporting, no overwrite).
+- [x] **AFE-12:** Popup "Autofill this page" primary action.
+- [x] **AFE-13:** Side Panel matched-field review with approve checkboxes.
+- [x] **TRK-01:** Application Tracker active-filter chips and true Clear filters.
+- [x] **TST-01:** Real-page autofill harness (httpbin, Selenium form, RoboForm test form) and committed popup/side-panel e2e test.
+- [x] **AFE-14:** One-click popup autofill (single primary action, no review/mapping/approval/second fill step).
+- [x] **AFE-15:** Local `file://` HTML support (`file:///*` optional host + Chrome file-access guidance).
+- [x] **AFE-16:** Repeated education/experience record indexing.
+- [x] **AFE-17:** Unknown-field mapping in the Side Panel plus automatic custom-field fallback.
+- [x] **PERF-01:** Removed duplicated vendor output (10.96 MB) and an unused Tesseract wasm (2.86 MB); distribution is now 8.49 MB unpacked / 4.46 MB zipped.
 - [ ] **SMS-04:** Real Android device pairing + SMS round-trip (hardware test, not available in this environment).
 - [x] **CV-02:** Browser verification with generated text-based and scanned (image-only) CV PDFs through the loaded extension UI (text path: 6 fields; OCR path: 2 fields, name + email). OCR accuracy on real low-quality scans still needs a manual check.
 
@@ -373,6 +385,58 @@
 - [ ] **NM-04:** macOS/Linux Native Messaging hosts and installers
   - Acceptance: platform-specific manifest locations and installers; host code is already platform-neutral Node.
   - Verification: not implemented; Windows is the working platform for this pass.
+
+---
+
+## Core Autofill Reliability Checklist (2026-12-18)
+
+- [x] **AFE-09:** Generic field detection
+  - Acceptance: ordinary inputs/selects/textareas/radios/checkboxes/file/contenteditable; labels, accessible names, placeholder, name/id/autocomplete; open shadow roots; visible fields only; iframe frame ids when injection permits.
+  - Verification: existing inspector tests 20/20; new writer/matcher tests; real pages httpbin/Selenium/RoboForm.
+
+- [x] **AFE-10:** Matching
+  - Acceptance: label is not the only signal; type/context aware; one best candidate per field; no low-confidence auto-match.
+  - Verification: `tests/unit/autofill/matching/generic-matching.test.ts`; full autofill suite 181/181.
+
+- [x] **AFE-11:** Filling
+  - Acceptance: native setters; React-controlled inputs; select/radio/checkbox/textarea/contenteditable/date; no overwrite of user values; per-field failure reasons; never password/CAPTCHA/OTP/payment; no submit.
+  - Verification: `tests/unit/autofill/writer.test.ts`; real-page harness (httpbin 3/3 planned fields filled, RoboForm 10 fields filled); extension e2e.
+
+- [x] **AFE-12:** Popup Autofill action
+  - Acceptance: primary "Autofill this page"; fills Confirmed entries; keeps Needs-review entries for approval; clear unsupported/no-profile/locked feedback.
+  - Verification: `tests/e2e/autofill-workflow.test.ts` (popup fills 5 of 8, approvals fill the rest, password/CAPTCHA untouched, no submit).
+
+- [x] **AFE-13:** Side Panel review
+  - Acceptance: detection result even when some fields are unmatched; matched plan with approve checkboxes; fill confirmed fields.
+  - Verification: same e2e test (side panel detected 12, matched 9, filled after approvals).
+
+- [x] **TRK-01:** Tracker filters
+  - Acceptance: search + status combined; active filter chips; true Clear filters (query/status/sort); immediate list update; useful empty state.
+  - Verification: `tests/unit/options/application-filters.test.ts` (5/5) and Playwright tracker check (3 rows → 2 → 1 → clear → 3).
+
+- [x] **TST-01:** Real-page and browser verification
+  - Acceptance: no real PII, no form submissions.
+  - Verification: real public form pages plus the local fixture; the committed e2e test loads the built extension in Chromium.
+
+- [x] **AFE-14:** One-click popup autofill
+  - Acceptance: one primary button; no mapping/review/approval/second fill step; fills all confident eligible matches; reports filled/skipped/failed; never submits.
+  - Verification: Playwright e2e on the loaded extension (text, email, phone, date, textarea, select, radio, React-controlled input, iframe, dynamic field); exact demo form run 46 filled / 3 skipped / 0 failed / 1 excluded.
+
+- [x] **AFE-15:** Local `file://` HTML
+  - Acceptance: `file:///*` optional host permission, runtime request, actionable guidance for Chrome's file-access toggle.
+  - Verification: exact `demo-form.html` filled in Chromium after enabling Allow access to file URLs.
+
+- [x] **AFE-16:** Repeated records
+  - Acceptance: detect record kind/ordinal; resolve the Nth education/experience record; no cross-section duplication.
+  - Verification: `tests/unit/autofill/repeated-records.test.ts`.
+
+- [x] **AFE-17:** Unknown fields
+  - Acceptance: visible eligible fields get an outcome; custom fields can match automatically; Side Panel offers reusable per-site mapping.
+  - Verification: demo form 0 unmatched; mapping UI in the Side Panel; overrides store canonical names only.
+
+- [x] **PERF-01:** Package and runtime optimization
+  - Acceptance: no duplicated vendor output; no unused large assets; OCR stays lazy; dependencies audited.
+  - Verification: dist 21.68 MB → 8.49 MB; ZIP 10.73 MB → 4.46 MB; OCR network trace; popup startup trace.
 
 ---
 

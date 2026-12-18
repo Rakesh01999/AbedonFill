@@ -39,7 +39,7 @@ AbedonFill/
 │   ├── background/service-worker.ts
 │   ├── content/content-script.ts, writer.ts
 │   ├── popup/index.html, main.tsx
-│   ├── options/index.html, main.tsx, sms-sync.tsx
+│   ├── options/index.html, main.tsx, sms-sync.tsx, application-filters.ts
 │   ├── sidepanel/index.html, main.tsx
 │   ├── autofill/
 │   │   ├── detection/inspector.ts
@@ -59,8 +59,9 @@ AbedonFill/
 │   ├── localization/i18n.ts, bd-reference-data.ts
 │   └── shared/autofill-client.ts, sms-gateway-client.ts, companion-client.ts
 ├── tests/
-│   ├── unit/...                   # 16 files, run by Vitest (happy-dom)
-│   └── e2e/...                    # 3 files, run by Playwright (excluded from Vitest)
+│   ├── fixtures/autofill-form.html  # local generic form for the extension e2e test
+│   ├── unit/...                   # Vitest (happy-dom)
+│   └── e2e/...                    # Playwright (excluded from Vitest)
 └── node_modules/                  # gitignored dependencies (~198 MB; not documented file-by-file)
 ```
 
@@ -86,7 +87,7 @@ AbedonFill/
 - `content/writer.ts` — Writes values to DOM fields (lookup by `domId`, then `name`, then label/placeholder, then `id`); skips hidden/disabled/read-only fields, refuses to overwrite a non-empty existing value, sets the `value` attribute and dispatches bubbling `input`/`change` events. Only `Confirmed` plan entries are written; `Needs review` and `Skipped` are counted and skipped. Never submits forms. Selects are set by matching option value/label, radios by group+value, checkboxes by checked state, and text inputs/textareas via the native value setter (setAttribute alone no-ops on several of these).
 
 ### UI entry points (React 19, `createRoot`)
-- `popup/main.tsx` + `index.html` — Toolbar popup redesigned around the staged workflow **Select Profile → Inspect Current Page → Review → Autofill**: passphrase lock card (real typed value; first entry creates the vault), then numbered steps — 1 Profile (search filter + active-profile select persisted in `chrome.storage.local`; dashed empty-state card when no profiles), 2 Inspect page (requests the optional host permission with an explanatory hint, shows loading state), 3 Review & fill (per-field Ready/Needs review/Skipped chips, sensitive values never displayed, per-field "Fill" approval checkboxes for Needs-review entries, primary green Fill button, success/error banners) — plus Manage profiles / Open side panel nav. 320px fixed body width, Forest Green tokens, inline SVG icons, no new dependencies. All copy resolves through `localization/i18n.ts` (`translate()`), so the popup re-renders instantly on language change.
+- `popup/main.tsx` + `index.html` — Toolbar popup built around **one-click autofill**: passphrase lock card when locked (real typed value; first entry creates the vault), profile search/select persisted in `chrome.storage.local`, one primary **Autofill this page** button that inspects, matches and fills every confident eligible field, then a concise filled/skipped/failed banner. No mapping, review list, approval checkboxes or second fill step. Also Manage profiles / Open side panel nav and the application-tracker shortcuts. 320px fixed body width, Forest Green tokens, inline SVG icons. All copy resolves through `localization/i18n.ts`.
 - `options/main.tsx` + `index.html` — Full-page settings app with sidebar navigation (collapses to a top menu ≤860px): Overview (vault/profile/backup status cards, quick actions, how-it-works steps), Profiles (searchable list with edit/copy/confirm-delete; complete form with reference-derived field coverage, collapsible `<details>` sections, two-column grid collapsing at 640px; versioned JSON export/import with preview), Applications (encrypted job tracker: create/edit/status/search/filter/sort/details/delete, optional profile link, follow-up/contact fields, individual and bulk JSON import/export), Documents (attach encrypted files ≤2 MB, list/delete), Vault & security (lock, passphrase rotation, recovery shares), Backup & restore (encrypted full backup including tracker), Autofill & sites (live adapter data via `SUPPORTED_SITES`), Language (persisted en/bn preference, live re-render), Privacy & about. Same lock gate as the popup when locked. All data flows through the service-worker vault API.
 - `sidepanel/main.tsx` + `index.html` — Functional side panel: profile select, Inspect page (field list), Fill confirmed fields, status/error lines. Requires the vault to be unlocked (via popup/options) since the key lives in the service worker.
 

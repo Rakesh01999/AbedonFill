@@ -43,12 +43,15 @@ import {
 import { initializeLanguage, setLanguage, translate, translatef, useLanguage, type Language } from '@/localization/i18n';
 import { APPLICATION_STATUSES } from '@/core/vault/canonical-schema';
 import { isSafeHttpUrl, safeFileSlug, MAX_TRANSFER_JSON_BYTES } from '@/core/transfer/common';
+import { CvImportError, importCvPdf, type CvImportResult, type CvWarningCode } from '@/core/cv-import';
+import { SAMPLE_LABEL_PREFIX, SAMPLE_PROFILES, isSampleProfileData } from '@/core/sample-data';
+import { SmsSyncPage } from '@/options/sms-sync';
 
-type Page = 'overview' | 'profiles' | 'applications' | 'documents' | 'security' | 'backup' | 'autofill' | 'language' | 'privacy';
+type Page = 'overview' | 'profiles' | 'applications' | 'documents' | 'security' | 'backup' | 'autofill' | 'sms' | 'language' | 'privacy';
 
 const OPTIONS_PAGES: Page[] = [
   'overview', 'profiles', 'applications', 'documents', 'security',
-  'backup', 'autofill', 'language', 'privacy',
+  'backup', 'autofill', 'sms', 'language', 'privacy',
 ];
 /** Last visited page, used only when the options page is opened without a hash. */
 const LAST_PAGE_KEY = 'optionsLastPage';
@@ -102,6 +105,8 @@ const I = {
   link: (<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
   eye: (<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>),
   eyeOff: (<><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a2.13 2.13 0 0 1 1.72-1.1" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><path d="M1 1l22 22" /></>),
+  phone: (<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L8 9.73a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62A2 2 0 0 1 22 16.92z" />),
+  flask: (<><path d="M9 3h6" /><path d="M10 3v6L4.5 18.5A2.5 2.5 0 0 0 6.8 22h10.4a2.5 2.5 0 0 0 2.3-3.5L14 9V3" /><path d="M7 15h10" /></>),
 };
 
 /* ---------- Modal & confirmation dialog (shared) ---------- */
@@ -255,6 +260,7 @@ const NAV: { id: Page; labelKey: string; icon: React.ReactNode }[] = [
   { id: 'security', labelKey: 'opt.navSecurity', icon: I.shield },
   { id: 'backup', labelKey: 'opt.navBackup', icon: I.archive },
   { id: 'autofill', labelKey: 'opt.navAutofill', icon: I.sparkles },
+  { id: 'sms', labelKey: 'opt.navSms', icon: I.phone },
   { id: 'language', labelKey: 'opt.navLanguage', icon: I.globe },
   { id: 'privacy', labelKey: 'opt.navPrivacy', icon: I.info },
 ];
@@ -764,6 +770,19 @@ const Options: React.FC = () => {
   const [profileImportBusy, setProfileImportBusy] = React.useState(false);
   const [profileImportReport, setProfileImportReport] = React.useState<ImportReport | null>(null);
 
+  // CV / resume import (fully local PDF text extraction, OCR only if needed)
+  const [cvOpen, setCvOpen] = React.useState(false);
+  const [cvFileName, setCvFileName] = React.useState('');
+  const [cvFile, setCvFile] = React.useState<File | null>(null);
+  const [cvBusy, setCvBusy] = React.useState(false);
+  const [cvProgress, setCvProgress] = React.useState('');
+  const [cvError, setCvError] = React.useState('');
+  const [cvResult, setCvResult] = React.useState<CvImportResult | null>(null);
+
+  // Sample data (developer/testing helpers, clearly marked profiles)
+  const [sampleBusy, setSampleBusy] = React.useState(false);
+  const [sampleRemoveConfirm, setSampleRemoveConfirm] = React.useState(false);
+
   // Shared plaintext-export confirmation (profiles or tracker)
   const [exportRequest, setExportRequest] = React.useState<{ kind: 'profiles' | 'applications'; id?: string; label: string } | null>(null);
   const [exporting, setExporting] = React.useState(false);
@@ -975,6 +994,7 @@ const Options: React.FC = () => {
     setForm(blank);
     setEditorSnapshot(JSON.stringify(blank));
     setEditorMode('form');
+    setCvResult(null);
     setError('');
     setStatus('');
   };
@@ -1016,6 +1036,7 @@ const Options: React.FC = () => {
       setForm(loaded);
       setEditorSnapshot(JSON.stringify(loaded));
       setEditorMode('form');
+      setCvResult(null);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -1070,6 +1091,7 @@ const Options: React.FC = () => {
         setStatus(translatef('pr.statusCreated', fresh.label));
       }
       setEditorSnapshot(JSON.stringify(nextForm));
+      setCvResult(null);
       await refreshProfiles();
       // If an active search no longer matches the saved label, clear it so the
       // updated profile stays visible in the list instead of silently missing.
@@ -1103,6 +1125,148 @@ const Options: React.FC = () => {
       setError((e as Error).message);
     }
   };
+
+  /* ---------- CV / resume import ---------- */
+  const cvErrorText = (e: unknown): string => {
+    if (e instanceof CvImportError) {
+      const key = `cv.err.${e.code}`;
+      const translated = translate(key);
+      return translated === key ? e.message : translated;
+    }
+    return (e as Error)?.message || translate('cv.err.unknown');
+  };
+
+  const cvWarningText = (warning: CvWarningCode): string => {
+    const key = `cv.warn.${warning}`;
+    const translated = translate(key);
+    return translated === key ? warning : translated;
+  };
+
+  const cvFieldLabel = (field: string): string => {
+    const key = `cv.field.${field}`;
+    const translated = translate(key);
+    return translated === key ? field : translated;
+  };
+
+  const applyCvResult = (result: CvImportResult) => {
+    const imported = profileToForm({ label: result.suggestedLabel, data: result.data });
+    // Always a NEW profile: an existing profile is never silently overwritten.
+    setEditingId(null);
+    setForm(imported);
+    setEditorSnapshot(JSON.stringify(imported));
+    setEditorMode('form');
+    setCvResult(result);
+    setError('');
+    setStatus('');
+  };
+
+  const runCvImport = async (file: File) => {
+    setCvBusy(true);
+    setCvError('');
+    setCvProgress('');
+    setCvResult(null);
+    try {
+      const result = await importCvPdf(file, {
+        onProgress: (progress) => setCvProgress(progress.message),
+      });
+      applyCvResult(result);
+    } catch (e) {
+      setCvError(cvErrorText(e));
+    } finally {
+      setCvBusy(false);
+      setCvProgress('');
+    }
+  };
+
+  const handleCvFile = (file: File | undefined) => {
+    if (!file) return;
+    setCvFile(file);
+    setCvFileName(file.name);
+    setCvError('');
+    setCvResult(null);
+  };
+
+  const resetCvImport = () => {
+    setCvFile(null);
+    setCvFileName('');
+    setCvError('');
+    setCvProgress('');
+    setCvResult(null);
+  };
+
+  const toggleCvPanel = () => {
+    if (cvOpen) resetCvImport();
+    setCvOpen((value) => !value);
+  };
+
+  const discardCvImport = () => {
+    resetCvImport();
+    closeEditor();
+  };
+
+  /* ---------- sample data (developer/testing) ---------- */
+  const loadSampleProfiles = async () => {
+    if (sampleBusy) return;
+    setSampleBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const summaries = await listProfileSummaries();
+      const existing = new Set<string>();
+      for (const summary of summaries) {
+        const profile = await getProfile(summary.id).catch(() => null);
+        if (isSampleProfileData(profile?.data)) {
+          const sampleId = profile?.data?.customFields?.sampleId;
+          if (sampleId) existing.add(sampleId);
+        }
+      }
+      let created = 0;
+      for (const sample of SAMPLE_PROFILES) {
+        if (existing.has(sample.id)) continue;
+        await createProfile(`${SAMPLE_LABEL_PREFIX}${sample.label}`, sample.data);
+        created++;
+      }
+      await refreshProfiles();
+      setStatus(translatef('sample.loaded', String(created)));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const removeSampleProfiles = async () => {
+    if (sampleBusy) return;
+    setSampleBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const summaries = await listProfileSummaries();
+      const removedIds = new Set<string>();
+      for (const summary of summaries) {
+        const profile = await getProfile(summary.id).catch(() => null);
+        if (isSampleProfileData(profile?.data)) {
+          await deleteProfile(summary.id);
+          removedIds.add(summary.id);
+        }
+      }
+      if (editingId && removedIds.has(editingId)) {
+        const blank = emptyForm();
+        setEditingId(null);
+        setForm(blank);
+        setEditorSnapshot(JSON.stringify(blank));
+        setEditorMode('none');
+        setCvResult(null);
+      }
+      await refreshProfiles();
+      setStatus(translatef('sample.removed', String(removedIds.size)));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
 
   const handleDeleteConfirmed = async () => {
     if (!deleteTarget || deleting) return;
@@ -1952,9 +2116,94 @@ const Options: React.FC = () => {
             <button type="button" className="btn btn--secondary btn--sm" onClick={toggleProfileImport}>
               <Icon path={I.upload} className="icon--sm" />{translate('pr.importJson')}
             </button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={toggleCvPanel}>
+              <Icon path={I.file} className="icon--sm" />{translate('cv.openBtn')}
+            </button>
           </div>
         </div>
       </div>
+      {cvOpen && (
+        <section className="import-panel" aria-label={translate('cv.title')}>
+          <div className="import-panel__head">
+            <div>
+              <h2 className="card-title" style={{ margin: 0 }}>{translate('cv.title')}</h2>
+              <p className="card-sub" style={{ margin: '3px 0 0' }}>{translate('cv.sub')}</p>
+            </div>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={toggleCvPanel}>{translate('common.cancel')}</button>
+          </div>
+
+          <div className="notice notice--security" role="note">
+            <span className="notice__icon" aria-hidden="true"><Icon path={I.shield} /></span>
+            <div className="notice__body">
+              <p className="notice__title">{translate('cv.privacyTitle')}</p>
+              <p className="notice__text">{translate('cv.privacyText')}</p>
+            </div>
+          </div>
+
+          <Field label={translate('cv.fileLabel')} hint={cvFileName || undefined}>
+            <input
+              className="input"
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => handleCvFile(e.target.files?.[0])}
+            />
+          </Field>
+
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={!cvFile || cvBusy}
+              onClick={() => guardDirty(() => { if (cvFile) void runCvImport(cvFile); })}
+            >
+              {cvBusy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.search} className="icon--sm" />}
+              {cvBusy ? translate('cv.extracting') : translate('cv.extractBtn')}
+            </button>
+          </div>
+
+          {cvProgress && <p className="hint" role="status" aria-live="polite">{cvProgress}</p>}
+          {cvError && <p className="banner banner--error" role="alert"><Icon path={I.alert} className="icon--sm" /><span>{cvError}</span></p>}
+
+          {cvResult && (
+            <div className="import-preview" role="status">
+              <p className="hint" style={{ margin: 0 }}>
+                {translatef('cv.resultSummary', String(cvResult.detectedFields.length), cvResult.fileName)}
+              </p>
+              <div className="chip-row">
+                {cvResult.detectedFields.map((field) => (
+                  <span className="chip" key={field}>{cvFieldLabel(field)}</span>
+                ))}
+              </div>
+              {cvResult.warnings.length > 0 && (
+                <ul className="issue-list">
+                  {cvResult.warnings.map((warning) => <li key={warning}>{cvWarningText(warning)}</li>)}
+                </ul>
+              )}
+              <p className="hint" style={{ margin: 0 }}>{translate('cv.reviewHint')}</p>
+            </div>
+          )}
+        </section>
+      )}
+      <Accordion title={translate('sample.title')} icon={I.flask}>
+        <p className="hint" style={{ marginTop: 0 }}>{translate('sample.sub')}</p>
+        <div className="notice notice--security" role="note">
+          <span className="notice__icon" aria-hidden="true"><Icon path={I.info} /></span>
+          <div className="notice__body">
+            <p className="notice__title">{translate('sample.noticeTitle')}</p>
+            <p className="notice__text">{translate('sample.noticeText')}</p>
+          </div>
+        </div>
+        <div className="btn-row">
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => void loadSampleProfiles()} disabled={sampleBusy}>
+            {sampleBusy ? <span className="spinner" aria-hidden="true" /> : <Icon path={I.plus} className="icon--sm" />}
+            {translate('sample.loadBtn')}
+          </button>
+          <button type="button" className="btn btn--danger btn--sm" onClick={() => setSampleRemoveConfirm(true)} disabled={sampleBusy}>
+            <Icon path={I.trash} className="icon--sm" />{translate('sample.removeBtn')}
+          </button>
+        </div>
+        <p className="hint" style={{ margin: '8px 0 0' }}>{translate('sample.hint')}</p>
+      </Accordion>
       {profileImportOpen && (
         <ImportPanel
           title={translate('pr.importTitle')}
@@ -2000,7 +2249,10 @@ const Options: React.FC = () => {
                   title={translate('pr.selectProfileAria')}
                 >
                   <div className="profile-row__meta">
-                    <div className="profile-row__name">{p.label}</div>
+                    <div className="profile-row__name">
+                      {p.label}
+                      {p.label.startsWith(SAMPLE_LABEL_PREFIX) && <span className="tag tag--warn" style={{ marginLeft: 6 }}>{translate('sample.tag')}</span>}
+                    </div>
                     {(p.fullName || p.mobile) && (
                       <div className="profile-row__sub">{[p.fullName, p.mobile].filter(Boolean).join(' · ')}</div>
                     )}
@@ -2040,6 +2292,27 @@ const Options: React.FC = () => {
                 {editingId ? translate('pr.saveProfile') : translate('pr.createProfile')}
               </button>
             </div>
+            {cvResult && (
+              <div className="notice notice--security" role="note">
+                <span className="notice__icon" aria-hidden="true"><Icon path={I.file} /></span>
+                <div className="notice__body">
+                  <p className="notice__title">
+                    {translatef('cv.reviewTitle', String(cvResult.detectedFields.length), cvResult.fileName)}
+                  </p>
+                  <p className="notice__text">{translate('cv.reviewText')}</p>
+                  <div className="chip-row" style={{ marginTop: 6 }}>
+                    {cvResult.detectedFields.map((field) => (
+                      <span className="chip" key={field}>{cvFieldLabel(field)}</span>
+                    ))}
+                  </div>
+                  <div className="btn-row" style={{ marginTop: 8 }}>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={discardCvImport}>
+                      <Icon path={I.x} className="icon--sm" />{translate('cv.discardBtn')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {profileFormFields}
             <div className="btn-row">
               <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving}>
@@ -2684,6 +2957,16 @@ const Options: React.FC = () => {
     );
   };
 
+  const handleSaveSmsToProfile = async (profileId: string, fields: Record<string, string>) => {
+    const profile = await getProfile(profileId);
+    const data = {
+      ...profile.data,
+      customFields: { ...(profile.data.customFields || {}), ...fields },
+    };
+    await updateProfile(profileId, data);
+    await refreshProfiles();
+  };
+
   const pageContent = () => {
     switch (page) {
       case 'overview': return renderOverview();
@@ -2693,6 +2976,7 @@ const Options: React.FC = () => {
       case 'security': return renderSecurity();
       case 'backup': return renderBackup();
       case 'autofill': return renderAutofill();
+      case 'sms': return <SmsSyncPage profiles={profiles} onSaveToProfile={handleSaveSmsToProfile} />;
       case 'language': return renderLanguage();
       case 'privacy': return renderPrivacy();
     }
@@ -2796,6 +3080,17 @@ const Options: React.FC = () => {
         danger
         onConfirm={() => { if (pendingRemove) applyRemove(pendingRemove.kind, pendingRemove.index); setPendingRemove(null); }}
         onCancel={() => setPendingRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={sampleRemoveConfirm}
+        title={translate('sample.confirmTitle')}
+        message={translate('sample.confirmMsg')}
+        confirmLabel={translate('sample.confirmBtn')}
+        danger
+        busy={sampleBusy}
+        onConfirm={async () => { await removeSampleProfiles(); setSampleRemoveConfirm(false); }}
+        onCancel={() => setSampleRemoveConfirm(false)}
       />
 
       <ConfirmDialog

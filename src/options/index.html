@@ -399,6 +399,21 @@
       .detail-grid dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
       .detail-grid a { color: var(--color-primary); }
 
+      /* ---------- SMS Sync ---------- */
+      .pairing-box { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
+      .pairing-box__qr { background: #fff; border: 1px solid var(--color-border); border-radius: 14px; padding: 10px; display: grid; place-items: center; }
+      .pairing-box__qr canvas { display: block; border-radius: 8px; }
+      .pairing-box__info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .sms-message { border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #fff; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+      .sms-message__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+      .sms-message__body { margin: 6px 0 0; padding: 8px 10px; background: var(--color-secondary); border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .sms-message__raw summary { cursor: pointer; font-size: 12px; color: var(--color-text-muted); font-weight: 600; }
+      .sms-message__save { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--color-border); }
+      @media (max-width: 640px) {
+        .pairing-box { grid-template-columns: 1fr; }
+        .pairing-box__qr { justify-self: start; }
+      }
+
       /* ---------- Responsive ---------- */
       /* Below the desktop range the editor would get too narrow beside the
          panel: go single-column and reset sticky (it would pin the panel over
@@ -451,6 +466,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Vendored local PDF reader for CV import (no network access). -->
+    <script src="/vendor/pdfjs/pdf.min.js"></script>
+    <!-- Vendored QR renderer for phone pairing (no network access). -->
+    <script src="/vendor/qrcode/qrcode.min.js"></script>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

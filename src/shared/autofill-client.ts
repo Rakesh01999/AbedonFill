@@ -395,6 +395,21 @@ export async function inspectTab(tabId: number): Promise<any[]> {
   return (response.fields ?? []) as any[];
 }
 
+/** Ask the page to materialize repeated education/experience blocks. */
+export async function expandRepeatedSections(
+  tabId: number,
+  targets: { education?: number; experience?: number },
+): Promise<{ education: number; experience: number }> {
+  const response = await chrome.tabs.sendMessage(tabId, {
+    action: 'EXPAND_REPEATED_SECTIONS',
+    payload: targets,
+  });
+  if (!response || response.status === 'error') {
+    throw new Error(response?.message || 'Could not expand repeated sections');
+  }
+  return response.counts;
+}
+
 export interface FillOutcome {
   filled: number;
   needsReview: number;
@@ -429,6 +444,7 @@ export async function requestFillPlan(
   excludedFields: Array<{ label: string; type: string; reason: string }>;
   availableCanonicals: string[];
   savedMappingCount: number;
+  recordCounts: { education: number; experience: number };
 }> {
   const planResp = await chrome.runtime.sendMessage({
     action: 'GET_FILL_PLAN',
@@ -448,6 +464,10 @@ export async function requestFillPlan(
     excludedFields: planResp.excludedFields ?? [],
     availableCanonicals: planResp.availableCanonicals ?? [],
     savedMappingCount: Number(planResp.savedMappingCount ?? 0),
+    recordCounts: {
+      education: Number(planResp.recordCounts?.education ?? 0),
+      experience: Number(planResp.recordCounts?.experience ?? 0),
+    },
   };
 }
 

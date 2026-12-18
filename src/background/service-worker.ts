@@ -702,6 +702,12 @@ function flattenProfile(data: ProfileData): Record<string, any> {
     masResultType: mas.resultType ?? '', masResult: mas.result ?? '', masYear: mas.year ?? '', masDuration: mas.duration ?? '',
     bachelor: gra.exam || gra.institute ? 'Yes' : '',
     master: mas.exam || mas.institute ? 'Yes' : '',
+    hasNid: data.identity?.nid ? 'Yes' : '',
+    hasBirthRegNo: data.identity?.birthRegNo ? 'Yes' : '',
+    hasPassport: data.identity?.passportNo ? 'Yes' : '',
+    hasMasters: mas.exam || mas.institute || mas.subject ? 'Yes' : 'No',
+    hasExperience: (data.experience?.length ?? 0) > 0 ? 'Yes' : 'No',
+    hasProgrammingSkills: (data.skills?.length ?? 0) > 0 ? 'Yes' : 'No',
     experienceComputer: data.customFields?.experienceComputer ?? '',
     experienceSatlipi: data.customFields?.experienceSatlipi ?? '',
   };
@@ -775,11 +781,16 @@ async function handleGetFillPlan(
     // does not round-trip through extension pages.
     let profile: any = payload.profile || {};
     let customFieldKeys: string[] = [];
+    let recordCounts = { education: 0, experience: 0 };
     if (payload.profileId) {
       if (!repo.isUnlocked()) throw new Error('Vault is locked');
       const record = await repo.read(payload.profileId);
       profile = flattenProfile(record.data);
       customFieldKeys = Object.keys(record.data.customFields || {});
+      recordCounts = {
+        education: record.data.education?.length ?? 0,
+        experience: record.data.experience?.length ?? 0,
+      };
     }
 
     const domain = payload.domain || '';
@@ -807,9 +818,21 @@ async function handleGetFillPlan(
       const override = overrides[fieldSignature(descriptor)];
       if (override) {
         candidates = [{ canonical: override, alias: override, confidence: 0.95, source: 'user' as const }];
-      } else if (candidates.length === 0 && customFieldKeys.length > 0) {
-        const custom = findCustomFieldCandidate(descriptor, customFieldKeys, profile);
-        if (custom) candidates = [custom];
+      } else {
+        // The Teletalk adapter knows real form names even when the generic
+        // matcher found nothing, so give it a chance on empty results too.
+        if (adapter && candidates.length === 0) {
+          const adapted = adapter.enhanceMatchCandidate(
+            { canonical: '', alias: '', confidence: 0, source: 'unknown' },
+            profile,
+            descriptor,
+          );
+          if (adapted.canonical) candidates = [adapted];
+        }
+        if (candidates.length === 0 && customFieldKeys.length > 0) {
+          const custom = findCustomFieldCandidate(descriptor, customFieldKeys, profile);
+          if (custom) candidates = [custom];
+        }
       }
 
       if (candidates.length === 0) {
@@ -818,7 +841,7 @@ async function handleGetFillPlan(
       }
 
       const enhanced = adapter
-        ? candidates.map((c: any) => adapter.enhanceMatchCandidate(c, profile))
+        ? candidates.map((c: any) => adapter.enhanceMatchCandidate(c, profile, descriptor))
         : candidates;
       const plan = generateFillPlan({ ...result, candidates: enhanced }, profile);
       if (plan.length === 0 && enhanced.length > 0) {
@@ -839,6 +862,9 @@ async function handleGetFillPlan(
         });
       }
       for (const entry of plan) {
+        if (adapter?.normalizeFillValue) {
+          entry.value = adapter.normalizeFillValue(descriptor, entry.canonical, entry.value);
+        }
         entries.push({ ...entry, descriptor });
       }
     }
@@ -864,6 +890,7 @@ async function handleGetFillPlan(
       excludedFields,
       availableCanonicals: [...new Set(availableCanonicals)].sort(),
       savedMappingCount: Object.keys(savedMappings).length,
+      recordCounts,
     };
   } catch (e) {
     console.error('Failed to generate fill plan:', e);
@@ -1016,7 +1043,10 @@ function enhanceFillPlanWithProfile(
       // Object values (e.g. presentAddress segments) would otherwise become
       // "[object Object]" — the fill plan already joined them correctly.
       const stringValue = typeof profileValue === 'string' ? profileValue : '';
-      const finalValue = stringValue || entry.value || '';
+      // The plan value is already normalized for the target field (option value,
+      // local phone format, date format). Never clobber it with the raw profile
+      // value; use the profile only when the plan has no value.
+      const finalValue = entry.value || stringValue;
       return { ...entry, value: finalValue };
     });
     return result;

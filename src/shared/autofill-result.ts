@@ -170,10 +170,11 @@ export function buildAutofillReport(
   const count = (status: AutofillFieldStatus) => fields.filter((field) => field.status === status).length;
   const unmatched = count('unmatched');
   const excluded = count('excluded');
-  const detected = metadata.detectedCount ?? plan.length + unmatched + excluded;
 
   return {
-    detected,
+    // Every detected field is represented exactly once in `fields`, so this
+    // reconciles the summary with the detailed groups by construction.
+    detected: fields.length,
     // One plan entry per matched field after the service worker's fallback.
     matched: plan.length,
     filled: count('filled'),
@@ -181,6 +182,26 @@ export function buildAutofillReport(
     failed: count('failed'),
     unmatched,
     excluded,
+    fields,
+    completedAt: Date.now(),
+  };
+}
+
+/** Combines reports from the one-click pass and its bounded dynamic passes. */
+export function mergeAutofillReports(reports: ReadonlyArray<AutofillReport>): AutofillReport {
+  const fields = reports.flatMap((report) => report.fields);
+  const count = (status: AutofillFieldStatus) => fields.filter((field) => field.status === status).length;
+  const filled = count('filled');
+  const skipped = count('skipped');
+  const failed = count('failed');
+  return {
+    detected: fields.length,
+    matched: filled + skipped + failed,
+    filled,
+    skipped,
+    failed,
+    unmatched: count('unmatched'),
+    excluded: count('excluded'),
     fields,
     completedAt: Date.now(),
   };

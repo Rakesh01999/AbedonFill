@@ -979,6 +979,8 @@ const catalog: Record<string, { en: string; bn: string }> = {
   'result.reason.unmatched': { en: 'No confident profile match', bn: 'নিশ্চিত প্রোফাইল ম্যাচ নেই' },
   'result.reason.review': { en: 'Requires approval', bn: 'অনুমোদন দরকার' },
   'result.reason.skipped': { en: 'Skipped', bn: 'বাদ দেওয়া হয়েছে' },
+  'result.reason.pending-option': { en: 'Waiting for a parent dropdown', bn: 'প্যারেন্ট ড্রপডাউনের অপেক্ষায়' },
+  'result.reason.select-not-applied': { en: 'The page reset this dropdown', bn: 'পেজটি ড্রপডাউনটি রিসেট করেছে' },
   'popup.inspectOnlyButton': { en: 'Inspect only', bn: 'শুধু পরীক্ষা করুন' },
   'popup.doneFailed': { en: ' {0} field(s) could not be filled.', bn: ' {0}টি ফিল্ড পূরণ করা যায়নি।' },
   'popup.detectedLine': { en: 'Detected {0} fields · {1} matched · {2} left untouched.', bn: '{0}টি ফিল্ড পাওয়া গেছে · {1}টি মিলেছে · {2}টিতে হাত দেওয়া হয়নি।' },

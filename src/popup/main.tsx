@@ -8,6 +8,7 @@ import {
   ensureHostPermissionForUrl,
   getActiveTab,
   inspectTab,
+  expandRepeatedSections,
   requestFillPlan,
   executeFillPlan,
   startActivityTracking,
@@ -19,7 +20,8 @@ import {
 } from '@/shared/autofill-client';
 import { translate, translatef, useLanguage } from '@/localization/i18n';
 import { AutofillResults } from '@/popup/autofill-results';
-import { buildAutofillReport, type AutofillReport } from '@/shared/autofill-result';
+import { buildAutofillReport, mergeAutofillReports, type AutofillReport } from '@/shared/autofill-result';
+import { fieldSignature } from '@/autofill/matching/field-signature';
 
 /**
  * Popup UI — Select Profile → Inspect → Review → Autofill.
@@ -186,11 +188,13 @@ export const Popup: React.FC = () => {
 
       // One-click policy: fill everything already Confirmed plus high-confidence
       // sensitive matches (>= 0.8). Medium-confidence guesses stay unfilled.
-      const entries = result.fillPlan.map((entry: any) =>
-        entry.status === 'Needs review' && Number(entry.confidence) >= 0.8
-          ? { ...entry, status: 'Confirmed' }
-          : entry,
-      );
+      const approveOneClick = (plan: any[]) =>
+        plan.map((entry: any) =>
+          entry.status === 'Needs review' && Number(entry.confidence) >= 0.8
+            ? { ...entry, status: 'Confirmed' }
+            : entry,
+        );
+      const entries = approveOneClick(result.fillPlan);
       const fillable = entries.filter((entry: any) => entry.status === 'Confirmed').length;
       if (fillable === 0) {
         setReport(buildAutofillReport(entries, result, {}));
@@ -200,13 +204,65 @@ export const Popup: React.FC = () => {
       }
 
       const outcome = await executeFillPlan(tab.id, entries, activeId || undefined, result.action);
-      const nextReport = buildAutofillReport(entries, result, outcome);
-      setReport(nextReport);
+      let finalReport = buildAutofillReport(entries, result, outcome);
+
+      // Conditional sections (choosing "Yes" for NID reveals the NID input,
+      // Result Type reveals the GPA box, District reloads Upazila options) may
+      // appear after the first pass. Run at most two bounded follow-up passes
+      // for newly visible fields; never re-run across already-handled ones.
+      const mayReveal = entries.some(
+        (entry: any) =>
+          entry.status === 'Confirmed' &&
+          ['select', 'checkbox', 'radio'].includes(String(entry.descriptor?.type || '')),
+      );
+      if (mayReveal) {
+        const handled = new Set(fields.map((field: any) => fieldSignature(field)));
+        let expandedRepeats = false;
+        for (let pass = 0; pass < 2; pass++) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          let reinspected = await inspectTab(tab.id);
+          if (!expandedRepeats) {
+            const visibleExperience = new Set(
+              reinspected.filter((f: any) => f.recordKind === 'experience').map((f: any) => f.recordIndex ?? 0),
+            ).size;
+            const visibleEducation = new Set(
+              reinspected.filter((f: any) => f.recordKind === 'education').map((f: any) => f.recordIndex ?? 0),
+            ).size;
+            if (
+              result.recordCounts.experience > visibleExperience ||
+              result.recordCounts.education > visibleEducation
+            ) {
+              await expandRepeatedSections(tab.id, {
+                experience: result.recordCounts.experience,
+                education: result.recordCounts.education,
+              });
+              expandedRepeats = true;
+              reinspected = await inspectTab(tab.id);
+            }
+          }
+          const freshFields = reinspected.filter((field: any) => !handled.has(fieldSignature(field)));
+          if (freshFields.length === 0) break;
+          freshFields.forEach((field: any) => handled.add(fieldSignature(field)));
+          const dynamic = await requestFillPlan(domain, freshFields, activeId || undefined);
+          const dynamicEntries = approveOneClick(dynamic.fillPlan);
+          const dynamicFillable = dynamicEntries.filter((entry: any) => entry.status === 'Confirmed').length;
+          const dynamicOutcome = dynamicFillable
+            ? await executeFillPlan(tab.id, dynamicEntries, activeId || undefined, dynamic.action)
+            : {};
+          finalReport = mergeAutofillReports([
+            finalReport,
+            buildAutofillReport(dynamicEntries, dynamic, dynamicOutcome),
+          ]);
+          if (!dynamicFillable) break;
+        }
+      }
+
+      setReport(finalReport);
       // Keep the compact bar by default so the primary action stays usable;
       // only open automatically when something actually failed.
-      setResultsOpen(nextReport.failed > 0);
+      setResultsOpen(finalReport.failed > 0);
       setSuccess(
-        translatef('popup.oneClickDone', String(nextReport.filled), String(nextReport.skipped), String(nextReport.failed)),
+        translatef('popup.oneClickDone', String(finalReport.filled), String(finalReport.skipped), String(finalReport.failed)),
       );
     } catch (e) {
       setError(friendlyError(e));

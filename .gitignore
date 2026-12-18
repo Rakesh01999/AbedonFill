@@ -269,6 +269,8 @@ $RECYCLE.BIN/
 /*-error*.txt
 /abedonfill-dist.zip
 /playwright-test-output*.txt
+# Packaged extension ZIPs/checksums (published as GitHub Release assets)
+/release/
 
 # -----------------------------------------------------------------------------
 # Editors / misc

@@ -12,21 +12,26 @@ Wi-Fi/LAN, and never sends SMS or data to a cloud service.
 
 ## Start
 
+Ordinary users should use the **Companion** (`companion/host`) from AbedonFill →
+SMS Sync. It starts and stops this gateway automatically and keeps the control
+token inside the Companion process; no terminal or token handling is needed.
+
+Developers can still run the gateway manually:
+
 ```bash
 cd companion/sms-gateway
-node server.mjs            # localhost only (extension works, phone cannot connect)
-node server.mjs --lan      # LAN access so the phone can pair
+node server.mjs --control-token <your-token>          # localhost only
+node server.mjs --lan --control-token <your-token>    # LAN access for the phone
 ```
 
-The gateway prints a **control token** every time it starts:
+Generate a throwaway token with:
 
-```
-Control token (paste into AbedonFill -> SMS Sync):
-  <random token>
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
 ```
 
-Open AbedonFill → Options → **SMS Sync**, enter the gateway URL and the token,
-then connect. The token is new on each start and is never written to disk.
+The token is never printed by the gateway and is never written to disk. In the
+extension, paste the URL and token into SMS Sync → Developer mode.
 
 ### Options
 
@@ -34,6 +39,7 @@ then connect. The token is new on each start and is never written to disk.
 |---|---|
 | `--port 8787` | Listen port (default 8787). |
 | `--lan` | Bind to all interfaces so the phone can reach the gateway. Without it the gateway only listens on `127.0.0.1`. |
+| `--control-token <value>` | Required in manual mode. Never printed. |
 | `--dev` | Enables the synthetic reply simulator (`POST /api/dev/simulate-reply`). Never use it for real applications. |
 | `--allow-sender 16222` | Allowed SMS sender(s). Repeat the flag for more. Default `16222`. |
 | `--public-host 192.168.1.10` | Override the host used in the pairing QR/URL. |

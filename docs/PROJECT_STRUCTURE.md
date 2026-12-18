@@ -15,7 +15,7 @@ AbedonFill/
 ├── vitest.config.ts / vitest.setup.ts
 ├── playwright.config.ts
 ├── tailwind.config.cjs            # v3-style config; see "Known mismatches"
-├── public/icons/                  # icon16/48/128.png (transparent placeholders) + README; copied to dist/icons/
+├── public/icons/                  # icon16/48/128.png (supplied artwork) + README; copied to dist/icons/
 ├── public/vendor/                 # Local-only third-party runtimes: pdfjs/, tesseract/, qrcode/
 ├── companion/                     # Separate companion projects (not part of the extension build)
 │   ├── sms-gateway/               # Dependency-free Node gateway (server.mjs, gateway.mjs, sms-parser.mjs, test/)
@@ -69,12 +69,12 @@ AbedonFill/
 
 | File | Responsibility |
 |---|---|
-| `manifest.json` | MV3 definition: popup/options/side-panel entry points, background service worker (TS source path, transformed by CRXJS at build), permissions `storage, activeTab, sidePanel, scripting, alarms`, `host_permissions: []`, optional `http://*/*` + `https://*/*` host access requested on demand, and an extension-pages CSP with `wasm-unsafe-eval` for the local OCR fallback. Icons and no declarative `content_scripts` / `web_accessible_resources`. |
+| `manifest.json` | MV3 definition: popup/options/side-panel entry points, background service worker (TS source path, transformed by CRXJS at build), permissions `storage, activeTab, sidePanel, scripting, alarms, nativeMessaging`, `host_permissions: []`, optional `http://*/*` + `https://*/*` + `file:///*` host access requested on demand, and an extension-pages CSP with `wasm-unsafe-eval` for the local OCR fallback. Icons and no declarative `content_scripts` / `web_accessible_resources`. |
 | `vite.config.ts` | CRXJS plugin fed with `manifest.json`; `vite-tsconfig-paths` resolves `@/*`; build output `dist/` (`emptyOutDir: true`); Rollup inputs are popup + options entries (side panel and service worker come from the manifest via CRXJS). Also contains an SCSS `additionalData` pointing at `src/index.css`, which does not exist (inert — no SCSS is imported). |
 | `tsconfig.json` | `strict`, `noEmit: true`, `jsx: react-jsx`, path alias `@/* -> src/*`, includes only `src/**`. |
-| `package.json` | Scripts: `dev`, `build` (`tsc && vite build`), `preview`, `test` (`vitest run`). No `typecheck` or Playwright script. |
+| `package.json` | Scripts: `dev`, `build` (`tsc && vite build && vite build --config vite.content.config.ts`), `preview`, `test` (`vitest run`), `test:gateway` (SMS gateway companion tests). No `typecheck` or Playwright script. |
 | `tailwind.config.cjs` | Legacy v3-style Tailwind config. Tailwind v4 is installed, but no PostCSS config, no `@tailwind` directives, and no CSS imports exist — styling is hand-written inline CSS in the HTML files (see ARCHITECTURE.md §6). Treat as vestigial. |
-| `vitest.config.ts` / `vitest.setup.ts` | Unit-test environment `happy-dom`, setup file fakes IndexedDB (Dexie) and `chrome.*`; excludes `tests/e2e/**`; configures its own `@` alias to `/src`. |
+| `vitest.config.ts` / `vitest.setup.ts` | Unit-test environment `happy-dom`, setup file fakes IndexedDB (hand-rolled mock) and `chrome.*`; excludes `tests/e2e/**` and `companion/**` (the explicit `exclude` list replaces Vitest's defaults, so `node_modules` spec files are collected and fail — see Tests); configures its own `@` alias to `/src`. |
 | `playwright.config.ts` | `testDir: tests/e2e`, single Chromium/Desktop Chrome project, `baseURL http://localhost`. |
 | `.gitignore` | Excludes `node_modules/`, `dist/`, test outputs, local AI-tool state (`.kilo/`, `.puku-cli/`), and `AGENTS.md` itself. |
 
@@ -93,14 +93,14 @@ AbedonFill/
 
 ### Autofill engine (`src/autofill/`)
 - `detection/inspector.ts` — `inspectPage()` walks `input, textarea, select`, skipping hidden/disabled; resolves labels (`label[for]`, wrapping `<label>`, `aria-label`, `aria-labelledby`, preceding text node, `fieldset/legend`); consolidates same-name radio groups; captures checkboxes, file inputs, and select options; emits `FieldDescriptor[]` with a stable base64 id derived from tag/name/id/placeholder. Also exports `handleDynamicDropdowns()` and `handleRepeatedSections()` helpers that are **not called** by the content script. Radio-group descriptors prefer the fieldset legend as their label; checkbox/file inputs are emitted only by their dedicated loops (no duplicates).
-- `matching/alias-dictionary.ts` — Versioned (`1.0.0`) English/Bangla label → canonical-field dictionary; `normalizeLabel()` (NFC, whitespace-collapse, lowercase, strip quotes). Note: known normalized-alias collisions exist (failing tests).
-- `matching/matcher.ts` — `matchField()`/`matchAllFields()`; exact normalized alias match gives confidence `1.0`, otherwise `0.8`; multiple canonicals per label → `ambiguous: true`. Matching uses the label only (the `name` attribute is not matched, despite the `source: 'name'` type).
+- `matching/alias-dictionary.ts` — Versioned (`1.0.0`) English/Bangla label → canonical-field dictionary; `normalizeLabel()` (NFC, whitespace-collapse, lowercase, strip quotes).
+- `matching/matcher.ts` — `matchField()`/`matchAllFields()`; builds weighted signals from label, autocomplete, placeholder, name, id, option text and input type, then ranks candidates (exact alias match boosts confidence; multiple close canonicals set `ambiguous: true`).
 - `matching/confidence.ts` — Alternative classifier (`classifyCandidate`) with sensitive-field and hard-skip (password/captcha/otp/payment/login/verify) logic. **Currently unused** — the service worker uses `fill-plan.ts`'s own classifier instead.
 - `engine/fill-plan.ts` — `generateFillPlan()` maps candidates to `FillPlanEntry[]` (`Confirmed` / `Needs review` / `Skipped`, plus a `mask` flag for sensitive values) using its own thresholds; `determineFillAction()` returns `auto-fill`, `preview`, or `skip`. Canonical field set here is a subset (personal/address/education/experience basics) handled by internal `getLabel`/`getValue` switches.
 - `adapters/adapter.ts` — `BaseAdapter` interface (support status, domains, capabilities, `enhanceMatchCandidate`, `injectFillValue`).
 - `adapters/registry.ts` — Domain → adapter map (exact, then suffix match); registers only `TeletalkAdapter` for `teletalk.gov.bd` / `www.teletalk.gov.bd`.
 - `adapters/teletalk/teletalk.adapter.ts` — Declares `supported`, capabilities `{repeatedSections, dependentDropdowns, customDatePicker: true; fileUpload, captchaOtp: false}`; `enhanceMatchCandidate` swaps in Teletalk form aliases (e.g. `ssc_exam`, `other_exp[0][value]`); `injectFillValue` writes by domId/name/aria-label — currently **not called** by the writer.
-- `adapters/teletalk/teletalk-mapping.ts` — Static `TELETALK_EXACT_FIELD_MAP` (Teletalk `name` attribute → canonical field) plus `resolveTeletalkFieldKey()`; **not imported anywhere**. `isTeletalkHostname()` exists but only returns true for localhost/`run.app` hosts — do not use it for production domain checks.
+- `adapters/teletalk/teletalk-mapping.ts` — Static `TELETALK_EXACT_FIELD_MAP` (Teletalk `name` attribute → canonical field), select gates, plus `resolveTeletalkFieldKey()`; consumed by `teletalk.adapter.ts`. `isTeletalkHostname()` exists but only returns true for localhost/`run.app` hosts — do not use it for production domain checks.
 
 ### Core / vault (`src/core/`)
 - `vault/canonical-schema.ts` — Canonical types: `ProfileRecord` (id, sessionVersion, schemaVersion, label, timestamps, `data`), `ProfileData` (personal, identity, address, education[], experience[], skills, documents[], customFields), `DocumentRecord` (base64 `encryptedBlob`/`iv`/`salt`), `EncryptionMetadata`, and the tracker model (`ApplicationStatus`, `APPLICATION_STATUSES`, `JobApplicationRecord`, `ApplicationExportEnvelope`).
@@ -119,11 +119,11 @@ AbedonFill/
 
 ## Tests
 
-- `tests/unit/autofill/…` — inspector, fill-plan, alias dictionary (+integration), confidence integration, AFE integration.
-- `tests/unit/crypto/crypto-test.test.ts`, `tests/unit/vault/…` (integration, regression, init, IndexedDB mock, and several `debug*` files), `tests/unit/options/vault-ui.test.ts` + `vault-state-sync.test.ts`, `tests/unit/transfer/transfer-json.test.ts` (profile/application envelope round-trips, legacy shapes, version rejection, prototype pollution, backup restore validation), `tests/unit/cv/cv-import.test.ts` (CV field extraction and schema mapping).
-- `tests/e2e/…` — Playwright browser tests: WebCrypto in Chromium, Teletalk adapter enhancement, backup/restore concept check via persistent context.
-- Known test-health issues: `vault-ui.test.ts` imports `@testing-library/react`, which is not in `package.json`/installed; alias-dictionary tests currently fail on collisions/canonical coverage. See DEVELOPMENT_WORKFLOW.md.
+- `tests/unit/autofill/…` — inspector, writer, fill-plan, alias dictionary (+integration), generic matching, confidence integration, Teletalk adapter, repeated records, AFE integration, autofill result.
+- `tests/unit/crypto/…`, `tests/unit/vault/…` (integration, regression, init, IndexedDB mock, and several `debug*` files), `tests/unit/options/…`, `tests/unit/transfer/…`, `tests/unit/cv/…`, `tests/unit/sample/…` (see the tree).
+- `tests/e2e/…` — Playwright browser tests (four specs): `vault-browser.test.ts` (WebCrypto in Chromium), `teletalk-adapter.test.ts`, `backup-restore-browser.test.ts` (persistent context), `autofill-workflow.test.ts`.
+- Current test health (2026-12-18): `npm test` collects 30 files (21 pass / 9 fail) and 276 tests (244 / 32). The vault suites (`vault-integration`, `vault-regression`, `vault-state-sync`, `vault-init-test`, `vault-debug`) time out against the hand-rolled IndexedDB mock in `vitest.setup.ts`; `debug-test.test.ts` is truncated; and Vitest also collects failing spec files from `node_modules` because the config's `exclude` list overrides the defaults. See DEVELOPMENT_WORKFLOW.md and `docs/reports/DOCUMENTATION_AUDIT.md`.
 
 ## Runtime assets
 
-Icons: `public/icons/icon16.png`, `icon48.png`, `icon128.png` are fully transparent placeholders at the correct sizes (CRXJS hard-fails the build on missing manifest assets) — overwrite with the official artwork when supplied; see `public/icons/README.md`. `public/vendor/` holds the local-only PDF.js, Tesseract and QR runtimes. HTML entry points carry all CSS inline in `<style>` blocks using the Forest Green token palette and the system font stack.
+Icons: `public/icons/icon16.png`, `icon48.png`, `icon128.png` are supplied artwork at the correct sizes. `public/vendor/` holds the local-only PDF.js, Tesseract and QR runtimes. HTML entry points carry all CSS inline in `<style>` blocks using the Forest Green token palette and the system font stack.

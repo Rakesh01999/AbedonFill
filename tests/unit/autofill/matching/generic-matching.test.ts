@@ -57,10 +57,13 @@ describe('generic field matching', () => {
     expect(result.candidates[0].canonical).toBe('fullName');
   });
 
-  it('never matches passwords, OTP, CAPTCHA or file inputs', () => {
+  it('never matches passwords, OTP, CAPTCHA, payment, consent or file inputs', () => {
     expect(matchField(field({ label: 'Password', type: 'password' })).candidates).toHaveLength(0);
     expect(matchField(field({ label: 'One-time code', name: 'otp' })).candidates).toHaveLength(0);
     expect(matchField(field({ label: 'CAPTCHA verification' })).candidates).toHaveLength(0);
+    expect(matchField(field({ label: 'Credit card number', name: 'card_number' })).candidates).toHaveLength(0);
+    expect(matchField(field({ label: 'CVV', name: 'cvv' })).candidates).toHaveLength(0);
+    expect(matchField(field({ label: 'I agree to the terms', type: 'checkbox' })).candidates).toHaveLength(0);
     expect(matchField(field({ label: 'Upload CV', type: 'file' })).candidates).toHaveLength(0);
   });
 });

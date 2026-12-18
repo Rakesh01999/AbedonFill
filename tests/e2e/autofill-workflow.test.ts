@@ -13,7 +13,7 @@ import { chromium, expect, test } from '@playwright/test';
  * unchanged. The fixture form is never submitted.
  */
 test('popup and side panel autofill a generic form', async () => {
-  test.setTimeout(180000);
+  test.setTimeout(120000);
   const repo = process.cwd();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'af-autofill-e2e-'));
   const extensionDir = path.join(workDir, 'extension');
@@ -80,6 +80,10 @@ test('popup and side panel autofill a generic form', async () => {
     await fixturePage.goto(fixtureUrl);
 
     const popupPage = await context.newPage();
+    popupPage.on('pageerror', (error) => console.log('[popup pageerror]', error.message));
+    popupPage.on('console', (message) => {
+      if (message.type() === 'error') console.log('[popup console]', message.text());
+    });
     await popupPage.goto(`chrome-extension://${extensionId}/src/popup/index.html`);
     await popupPage.waitForTimeout(1500);
     if (await popupPage.locator('#passphrase-input').count()) {
@@ -107,6 +111,20 @@ test('popup and side panel autofill a generic form', async () => {
       }),
     );
     expect((created as { status: string }).status).toBe('ok');
+    const createdSecond = await popupPage.evaluate(async () =>
+      chrome.runtime.sendMessage({
+        action: 'CREATE_PROFILE',
+        payload: {
+          label: 'Second Profile',
+          data: {
+            personal: { fullName: 'Second Applicant' },
+            identity: {}, address: {}, education: [], experience: [], skills: [], documents: [],
+            customFields: {},
+          },
+        },
+      }),
+    );
+    expect((createdSecond as { status: string }).status).toBe('ok');
     await popupPage.reload();
     await popupPage.waitForTimeout(1500);
 
@@ -134,6 +152,68 @@ test('popup and side panel autofill a generic form', async () => {
     await expect(popupPage.locator('.map-list')).toHaveCount(0);
     await expect(popupPage.getByRole('button', { name: 'Fill the form' })).toHaveCount(0);
 
+    /* ---------- results drawer ---------- */
+    const results = popupPage.locator('.results');
+    await expect(results).toHaveCount(1);
+    const toggle = results.locator('.results__toggle');
+    // Compact by default so the primary action stays accessible.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(results.locator('.results__stat')).toHaveCount(6);
+    const resultsText = (await results.innerText()).toLowerCase();
+    expect(resultsText).toContain('successfully filled');
+    expect(resultsText).toContain('matched but skipped');
+    // Tracking shows labels/statuses only, never applicant values.
+    expect(resultsText).not.toContain('test.applicant@example.com');
+    expect(resultsText).not.toContain('01712345678');
+    expect(resultsText).not.toContain('test applicant');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(results.locator('.results__details')).toHaveCount(0);
+
+    // Profile change clears the report so it never appears to belong to the new profile.
+    await popupPage.locator('#profile-select').selectOption({ index: 1 });
+    await expect(popupPage.locator('.results')).toHaveCount(0);
+    await popupPage.locator('#profile-select').selectOption({ index: 0 });
+
+    // A value the user already typed must not be overwritten.
+    await fixturePage.evaluate(() => {
+      const email = document.querySelector('#email') as HTMLInputElement;
+      email.value = 'someone.else@example.com';
+      email.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // Two synchronous clicks must still run Autofill exactly once.
+    await popupPage.evaluate(() => {
+      (window as any).__execCount = 0;
+      const original = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = async (...args: any[]) => {
+        if ((args[0] as any)?.action === 'EXECUTE_FILL_APPROVED') (window as any).__execCount++;
+        return original(...args);
+      };
+      const button = Array.from(document.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Autofill this page'),
+      ) as HTMLButtonElement;
+      button.click();
+      button.click();
+    });
+    await popupPage.waitForFunction(() => {
+      const button = Array.from(document.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Autofill this page'),
+      ) as HTMLButtonElement;
+      return button && !button.disabled;
+    }, null, { timeout: 20000 });
+    expect(await popupPage.evaluate(() => (window as any).__execCount)).toBe(1);
+    await expect(popupPage.locator('.results')).toHaveCount(1);
+    expect((await readFixture(fixturePage)).email).toBe('someone.else@example.com');
+
+    // Values already on the page are reported as preserved, not overwritten.
+    await popupPage.locator('.results__toggle').click();
+    const secondResults = (await popupPage.locator('.results').innerText()).toLowerCase();
+    expect(secondResults).toContain('existing value preserved');
+    await popupPage.locator('.results__toggle').click();
+
     /* ---------- side panel ---------- */
     await fixturePage.reload();
     const sidePage = await context.newPage();
@@ -149,6 +229,38 @@ test('popup and side panel autofill a generic form', async () => {
     const afterSide = await readFixture(fixturePage);
     expect(afterSide.email).toBe('test.applicant@example.com');
     expect(afterSide.submitted).toBe(false);
+
+    // Switching the active tab clears the previous report.
+    const otherTab = await context.newPage();
+    await otherTab.goto('about:blank');
+    await otherTab.bringToFront();
+    await popupPage.waitForTimeout(600);
+    await expect(popupPage.locator('.results')).toHaveCount(0);
+    await otherTab.close();
+    await fixturePage.bringToFront();
+
+    /* ---------- Bangla localization + narrow popup ---------- */
+    await popupPage.setViewportSize({ width: 320, height: 700 });
+    await popupPage.evaluate(() => chrome.storage.local.set({ language: 'bn' }));
+    await popupPage.reload();
+    await fixturePage.reload();
+    await fixturePage.bringToFront();
+    await popupPage.getByRole('button', { name: 'এই পেজ অটোফিল করুন' }).click();
+    await popupPage.waitForSelector('.results', { timeout: 45000 });
+    await popupPage.locator('.results__toggle').click();
+    const banglaResults = await popupPage.locator('.results').innerText();
+    expect(banglaResults).toContain('অটোফিলের ফলাফল');
+    expect(banglaResults).toContain('সফলভাবে পূরণ');
+    const horizontalOverflow = await popupPage.evaluate(() => document.body.scrollWidth - 320);
+    expect(horizontalOverflow).toBeLessThanOrEqual(1);
+
+    // A lock broadcast clears the report. (Convenience Mode intentionally
+    // refuses VAULT_LOCK, so the same session-storage event is simulated.)
+    await popupPage.evaluate(() =>
+      chrome.storage.session.set({ vaultLockBroadcast: { unlocked: false, reason: 'manual', at: Date.now() } }),
+    );
+    await popupPage.waitForTimeout(500);
+    await expect(popupPage.locator('.results')).toHaveCount(0);
   } finally {
     await context.close();
     server.close();

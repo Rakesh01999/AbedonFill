@@ -138,14 +138,20 @@ function resolveLabel(el: Element): string {
 }
 
 function isVisible(el: Element): boolean {
-  if (el.hasAttribute('hidden')) return false;
-  if (getAttribute(el, 'aria-hidden') === 'true') return false;
+  if (el.hasAttribute('hidden') || el.closest('[hidden]')) return false;
+  if (el.closest('[aria-hidden="true"]')) return false;
   const view = el.ownerDocument.defaultView;
-  if (view) {
-    const style = view.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
-      return false;
+  let node: Element | null = el;
+  while (node) {
+    if (node.hasAttribute('hidden')) return false;
+    if (view) {
+      const style = view.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false;
+      }
     }
+    const root = node.getRootNode();
+    node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
   }
   return true;
 }
@@ -505,4 +511,62 @@ export function handleRepeatedSections(fields: FieldDescriptor[]): Map<string, F
     sections.set(key, list);
   }
   return sections;
+}
+
+export interface RepeatedCounts {
+  education: number;
+  experience: number;
+}
+
+function countRecordBlocks(): RepeatedCounts {
+  const elements = collectFieldElements(document);
+  const education = new Set<number>();
+  const experience = new Set<number>();
+  for (const el of elements) {
+    if (shouldSkip(el)) continue;
+    const context = detectRecordContext(el);
+    if (!context.recordKind || typeof context.recordIndex !== 'number') continue;
+    (context.recordKind === 'education' ? education : experience).add(context.recordIndex);
+  }
+  return { education: education.size, experience: experience.size };
+}
+
+function findAddButton(kind: 'education' | 'experience'): HTMLElement | null {
+  const words = kind === 'experience' ? /experience|employment|job/i : /education|academic|qualification/i;
+  const controls = Array.from(document.querySelectorAll<HTMLElement>('button, input[type="button"], a'));
+  for (const control of controls) {
+    const text = `${control.textContent || ''} ${(control as HTMLInputElement).value || ''}`;
+    if (!/\badd\b/i.test(text)) continue;
+    if (!isVisible(control)) continue;
+    if ((control as HTMLButtonElement).disabled) continue;
+    const container = control.closest('fieldset, section, .row, .card, form, div');
+    const contextText = (container?.textContent || '').slice(0, 600);
+    if (words.test(contextText)) return control;
+  }
+  return null;
+}
+
+/**
+ * Clicks the page's own “Add more” control until the requested number of
+ * repeated education/experience blocks exists. Bounded and non-destructive:
+ * it never removes rows and never clicks a control that does not add a block.
+ */
+export async function expandRepeatedSections(targets: {
+  education?: number;
+  experience?: number;
+}): Promise<RepeatedCounts> {
+  for (const kind of ['experience', 'education'] as const) {
+    const target = Math.min(targets[kind] ?? 0, 5);
+    let current = countRecordBlocks()[kind];
+    for (let attempt = 0; attempt < 5 && current < target; attempt++) {
+      const button = findAddButton(kind);
+      if (!button) break;
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const next = countRecordBlocks()[kind];
+      if (next <= current) break;
+      current = next;
+    }
+  }
+  return countRecordBlocks();
 }

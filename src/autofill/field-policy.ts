@@ -64,29 +64,61 @@ export function normalizeOptionText(value: string): string {
     .trim();
 }
 
-/** Finds the option that best represents the profile value. */
+function compactOptionText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9\u0980-\u09FF]+/g, '');
+}
+
+function weightedTokenSimilarity(a: string, b: string): number {
+  const aTokens = a.split(/\s+/).filter(Boolean);
+  const bTokens = b.split(/\s+/).filter(Boolean);
+  if (!aTokens.length || !bTokens.length) return 0;
+  const bSet = new Map(bTokens.map((token) => [token, token.length]));
+  let shared = 0;
+  for (const token of aTokens) shared += bSet.get(token) || 0;
+  const aWeight = aTokens.reduce((sum, token) => sum + token.length, 0);
+  const bWeight = bTokens.reduce((sum, token) => sum + token.length, 0);
+  return shared / Math.sqrt(aWeight * bWeight || 1);
+}
+
+/**
+ * Finds the option that best represents the profile value.
+ * Never falls back to the first option: a weak match returns null.
+ */
 export function findMatchingOption(
   value: string,
   options: ReadonlyArray<{ value: string; label: string }>,
 ): { value: string; label: string } | null {
   const wanted = normalizeOptionText(value);
-  if (!wanted) return null;
-  const exact = options.find((option) => option.value === value || option.label === value);
-  if (exact) return exact;
-  const normalized = options.find(
-    (option) => normalizeOptionText(option.value) === wanted || normalizeOptionText(option.label) === wanted,
-  );
-  if (normalized) return normalized;
-  return (
-    options.find((option) => {
-      const label = normalizeOptionText(option.label);
-      const optionValue = normalizeOptionText(option.value);
-      return (
-        (label.length >= 3 && (label.includes(wanted) || wanted.includes(label))) ||
-        (optionValue.length >= 3 && (optionValue.includes(wanted) || wanted.includes(optionValue)))
-      );
-    }) || null
-  );
+  const wantedCompact = compactOptionText(value);
+  if (!wanted && !wantedCompact) return null;
+
+  let best: { option: { value: string; label: string }; score: number } | null = null;
+  for (const option of options) {
+    const label = normalizeOptionText(option.label);
+    const optionValue = normalizeOptionText(option.value);
+    const labelCompact = compactOptionText(option.label);
+    const valueCompact = compactOptionText(option.value);
+    let score = 0;
+
+    if (option.value === value || option.label === value) score = 100;
+    else if (optionValue === wanted || label === wanted) score = 90;
+    else if (wantedCompact && (valueCompact === wantedCompact || labelCompact === wantedCompact)) score = 85;
+    else {
+      const longest = Math.max(label.length, wanted.length) || 1;
+      const shortest = Math.min(label.length, wanted.length);
+      if (label && wanted && (label.includes(wanted) || wanted.includes(label))) {
+        score = 70 + 10 * (shortest / longest);
+      } else if (wantedCompact && labelCompact && (labelCompact.includes(wantedCompact) || wantedCompact.includes(labelCompact))) {
+        score = 65 + 10 * (Math.min(labelCompact.length, wantedCompact.length) / Math.max(labelCompact.length, wantedCompact.length));
+      } else {
+        const tokenScore = Math.max(weightedTokenSimilarity(wanted, label), weightedTokenSimilarity(wanted, optionValue));
+        score = tokenScore * 50;
+      }
+    }
+
+    if (score > (best?.score || 0)) best = { option, score };
+  }
+  return best && best.score >= 30 ? best.option : null;
 }
 
 /** Normalizes a date to the YYYY-MM-DD value used by <input type="date">. */
@@ -94,6 +126,7 @@ export function normalizeDateForInput(raw: string): string | null {
   const value = (raw || '').trim();
   if (!value) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (/^\d{4}-\d{2}$/.test(value)) return `${value}-01`;
   let match = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (match) {
     const [, day, month, year] = match;

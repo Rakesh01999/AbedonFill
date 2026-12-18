@@ -176,6 +176,8 @@ export const aliasDictionary: AliasDictionary = {
     { alias: 'end date', canonical: 'to' },
     { alias: 'to_date', canonical: 'to' },
     { alias: 'responsibilities', canonical: 'responsibilities' },
+    { alias: 'job description', canonical: 'responsibilities' },
+    { alias: 'designation', canonical: 'title' },
     { alias: 'reference', canonical: 'reference' },
 
     // Skills

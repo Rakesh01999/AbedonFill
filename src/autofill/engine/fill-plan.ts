@@ -81,6 +81,9 @@ export function getValue(
       if (record && typeof record === 'object') {
         const row = record as Record<string, unknown>;
         const stringOf = (value: unknown) => (typeof value === 'string' ? value : '');
+        if (canonical === 'currentlyWorking') {
+          return /present|current|now/i.test(stringOf(row.to)) ? 'Yes' : 'No';
+        }
         if (canonical === 'organization') return stringOf(row.company) || stringOf(row.institute) || stringOf(row.organization);
         if (canonical === 'title') return stringOf(row.title) || stringOf(row.exam);
         if (canonical === 'exam') return stringOf(row.exam) || stringOf(row.title);
@@ -150,15 +153,33 @@ export function normalizeValueForField(value: string, field: FieldDescriptor): s
   switch (field.type) {
     case 'date':
       return normalizeDateForInput(trimmed) || trimmed;
-    case 'tel':
-      return trimmed.replace(/[^\d+]/g, '');
+    case 'tel': {
+      const digits = trimmed.replace(/[^\d+]/g, '');
+      // Bangladeshi forms often cap the input at 11 digits and want the
+      // local 01XXXXXXXXX form even when the profile stores +880…
+      if (field.maxLength && field.maxLength <= 11) {
+        if (digits.startsWith('+880')) return `0${digits.slice(4)}`;
+        if (digits.startsWith('880')) return `0${digits.slice(3)}`;
+      }
+      return digits;
+    }
     case 'email':
       return trimmed.replace(/\s+/g, '');
     case 'select': {
       const options = (field.options || []).filter(
         (option): option is { value: string; label: string } => !!option && typeof option === 'object',
       );
-      const match = findMatchingOption(trimmed, options);
+      const label = (field.label || '').toLowerCase();
+      let effective = trimmed;
+      // Teletalk (and similar government forms) encode "none" as an explicit
+      // "Not Applicable" option instead of a Yes/No value.
+      if (/quota/.test(label) && /^(general|none|n\/?a|not applicable)$/i.test(trimmed)) {
+        effective = options.find((option) => /not applicable/i.test(option.label))?.label || effective;
+      }
+      if (/departmental/.test(label) && /^(no|none|not applicable)$/i.test(trimmed)) {
+        effective = options.find((option) => /not applicable/i.test(option.label))?.label || effective;
+      }
+      const match = findMatchingOption(effective, options);
       return match ? match.value : trimmed;
     }
     default:
@@ -189,6 +210,17 @@ function classifyStatus(
       (option): option is { value: string; label: string } => !!option && typeof option === 'object',
     );
     if (options.length && !findMatchingOption(value, options)) {
+      // Dependent dropdowns (District -> Upazila, Exam -> Group) are empty
+      // until their parent is written. Keep a confident field pending so the
+      // writer can retry after the parent change instead of skipping it.
+      if (confidence >= HIGH_CONFIDENCE_THRESHOLD) {
+        return {
+          status: 'Confirmed',
+          reason: 'Option may load after a parent field',
+          reasonCode: 'pending-option',
+          mask: false,
+        };
+      }
       return { status: 'Skipped', reason: 'No matching option in this dropdown', reasonCode: 'no-matching-option', mask: false };
     }
   }

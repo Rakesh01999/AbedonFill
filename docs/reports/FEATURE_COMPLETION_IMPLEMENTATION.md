@@ -144,3 +144,13 @@ instead of a manually started gateway and token. The manual URL/token flow is
 still available under Developer mode. See
 `docs/reports/NATIVE_MESSAGING_COMPANION.md` for installation, verification
 and remaining platform work.
+
+---
+
+## Current status (added 2026-12-18, documentation audit)
+
+Implementation record. Verification is uneven by design: CV import unit tests
+pass but OCR accuracy on real scans is unverified; the gateway tests pass
+(12/12); the Android app was never built or run on a device; the SMS round-trip
+needs hardware. Statuses are reconciled in [../TASKS.md](../TASKS.md)
+(CV-02, SMS-02, SMS-03, SMS-04).

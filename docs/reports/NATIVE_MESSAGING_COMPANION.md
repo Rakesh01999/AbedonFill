@@ -163,3 +163,12 @@ SIM, dual-SIM selection. The Android app was not rebuilt in this pass.
 5. Chrome Web Store review notes for the `nativeMessaging` permission and the
    Android SMS permission policy.
 6. End-to-end carrier SMS test.
+
+---
+
+## Current status (added 2026-12-18, documentation audit)
+
+The Windows implementation and its verification are current. Remaining work is
+unchanged: macOS/Linux hosts (NM-04), the Android build and real-device SMS
+test (SMS-03/SMS-04), and Chrome Web Store review (REL-07/D-4). See
+[../TASKS.md](../TASKS.md).

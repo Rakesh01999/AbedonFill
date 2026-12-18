@@ -135,3 +135,14 @@ Verified in the loaded extension:
   fill pass.
 - Repeated section filling is still limited to the first record.
 - The full e2e requires a built `dist/` and a desktop Chromium session.
+
+---
+
+## Current status (added 2026-12-18, documentation audit)
+
+Implementation record, not a live status report. Two notes have moved since it
+was written: alias-dictionary tests now pass, and the current `npm test`
+baseline is red because the vault suites time out against the IndexedDB mock
+(see [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md)). Repeated-section
+filling has since been extended by the NDR work (bounded passes and record
+indexing), verified live in [TELETALK_NDR_AUTOFILL.md](TELETALK_NDR_AUTOFILL.md).

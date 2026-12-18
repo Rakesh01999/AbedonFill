@@ -32,6 +32,10 @@
 - [x] **AFE-13:** Side Panel matched-field review with approve checkboxes.
 - [x] **TRK-01:** Application Tracker active-filter chips and true Clear filters.
 - [x] **TST-01:** Real-page autofill harness (httpbin, Selenium form, RoboForm test form) and committed popup/side-panel e2e test.
+- [x] **NDR-01:** Teletalk exact field-map integration (real NDR names, indexed job rows, Yes/No gates).
+- [x] **NDR-02:** Dependent-dropdown wait/retry and selected-value verification.
+- [x] **NDR-03:** Bounded conditional follow-up passes + repeated-section expansion from profile records.
+- [x] **NDR-04:** Live NDR Assistant Programmer form verification in Chromium with synthetic data (76 filled, 0 failed, no submission).
 - [x] **AFE-14:** One-click popup autofill (single primary action, no review/mapping/approval/second fill step).
 - [x] **AFE-15:** Local `file://` HTML support (`file:///*` optional host + Chrome file-access guidance).
 - [x] **AFE-16:** Repeated education/experience record indexing.
@@ -420,6 +424,22 @@
 - [x] **TST-01:** Real-page and browser verification
   - Acceptance: no real PII, no form submissions.
   - Verification: real public form pages plus the local fixture; the committed e2e test loads the built extension in Chromium.
+
+- [x] **NDR-01:** Teletalk exact mapping
+  - Acceptance: real NDR names resolve to canonical profile fields; adapter registered for teletalk.com.bd; select gates map to boolean fields; indexed job rows map to experience fields.
+  - Verification: `tests/unit/autofill/teletalk-adapter.test.ts`; live NDR run.
+
+- [x] **NDR-02:** Dependent dropdowns
+  - Acceptance: never pick an arbitrary option; wait for parent-driven options; verify the selected value.
+  - Verification: live District→Upazila and Institute→Subject selects filled; writer retries bounded 5×400 ms.
+
+- [x] **NDR-03:** Conditional and repeated sections
+  - Acceptance: newly revealed fields are filled in the same click; repeated experience rows are materialized from profile records; no duplicate or cross-record values.
+  - Verification: live NDR run (NID/BReg/Passport details, Masters section, both job rows).
+
+- [x] **NDR-04:** Live NDR verification
+  - Acceptance: fill the public Assistant Programmer form with synthetic data, never submit.
+  - Verification: 76 filled / 3 skipped / 0 failed; CAPTCHA and declaration untouched; URL unchanged.
 
 - [x] **AFE-14:** One-click popup autofill
   - Acceptance: one primary button; no mapping/review/approval/second fill step; fills all confident eligible matches; reports filled/skipped/failed; never submits.

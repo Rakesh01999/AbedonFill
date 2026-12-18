@@ -18,6 +18,8 @@ import {
   type ProfileSummary,
 } from '@/shared/autofill-client';
 import { translate, translatef, useLanguage } from '@/localization/i18n';
+import { AutofillResults } from '@/popup/autofill-results';
+import { buildAutofillReport, type AutofillReport } from '@/shared/autofill-result';
 
 /**
  * Popup UI — Select Profile → Inspect → Review → Autofill.
@@ -62,6 +64,9 @@ export const Popup: React.FC = () => {
   const [query, setQuery] = React.useState('');
   const [activeId, setActiveId] = React.useState('');
   const [success, setSuccess] = React.useState('');
+  const [report, setReport] = React.useState<AutofillReport | null>(null);
+  const [resultsOpen, setResultsOpen] = React.useState(false);
+  const autofillInFlight = React.useRef(false);
   const [appCount, setAppCount] = React.useState(0);
 
   const refreshProfiles = React.useCallback(async () => {
@@ -90,6 +95,8 @@ export const Popup: React.FC = () => {
       if (!isUnlocked) {
         setUnlocked(false);
         setSuccess('');
+        setReport(null);
+        setResultsOpen(false);
         setProfiles([]);
         if (reason === 'auto') {
           setError(translate('popup.autoLocked'));
@@ -100,6 +107,15 @@ export const Popup: React.FC = () => {
       stopTracking();
       unsubscribe();
     };
+  }, []);
+
+  React.useEffect(() => {
+    const onActivated = () => {
+      setReport(null);
+      setResultsOpen(false);
+    };
+    chrome.tabs.onActivated.addListener(onActivated);
+    return () => chrome.tabs.onActivated.removeListener(onActivated);
   }, []);
 
   const handleUnlock = async () => {
@@ -123,19 +139,27 @@ export const Popup: React.FC = () => {
     setUnlocked(false);
     setProfiles([]);
     setSuccess('');
+    setReport(null);
+    setResultsOpen(false);
     setError('');
   };
 
   const handleProfileChange = async (id: string) => {
     setActiveId(id);
     setSuccess('');
+    setReport(null);
+    setResultsOpen(false);
     await chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: id });
   };
 
   /** One click: inspect, match, fill every confident eligible field, report. */
   const handleAutofill = async () => {
+    if (autofillInFlight.current) return;
+    autofillInFlight.current = true;
     setError('');
     setSuccess('');
+    setReport(null);
+    setResultsOpen(false);
     setBusy(true);
     try {
       const tab = await getActiveTab();
@@ -154,6 +178,8 @@ export const Popup: React.FC = () => {
       }
       const result = await requestFillPlan(domain, fields, activeId || undefined);
       if (result.fillPlan.length === 0) {
+        setReport(buildAutofillReport([], result, {}));
+        setResultsOpen(true);
         setError(translate('popup.noMatches'));
         return;
       }
@@ -167,18 +193,25 @@ export const Popup: React.FC = () => {
       );
       const fillable = entries.filter((entry: any) => entry.status === 'Confirmed').length;
       if (fillable === 0) {
+        setReport(buildAutofillReport(entries, result, {}));
+        setResultsOpen(true);
         setError(translate('popup.nothingConfident'));
         return;
       }
 
       const outcome = await executeFillPlan(tab.id, entries, activeId || undefined, result.action);
-      const left = entries.length - fillable;
+      const nextReport = buildAutofillReport(entries, result, outcome);
+      setReport(nextReport);
+      // Keep the compact bar by default so the primary action stays usable;
+      // only open automatically when something actually failed.
+      setResultsOpen(nextReport.failed > 0);
       setSuccess(
-        translatef('popup.oneClickDone', String(outcome.filled), String(left), String(outcome.failed)),
+        translatef('popup.oneClickDone', String(nextReport.filled), String(nextReport.skipped), String(nextReport.failed)),
       );
     } catch (e) {
       setError(friendlyError(e));
     } finally {
+      autofillInFlight.current = false;
       setBusy(false);
     }
   };
@@ -305,7 +338,7 @@ export const Popup: React.FC = () => {
 
   /* ---------------- Unlocked state: 1 Profile · 2 Inspect · 3 Review & fill ---------------- */
   return (
-    <div className="popup">
+    <div className={`popup${report ? ' popup--with-results' : ''}`}>
       <header className="popup__header">
         <span className="brand-mark" aria-hidden="true">A</span>
         <div className="popup__heading">
@@ -419,6 +452,14 @@ export const Popup: React.FC = () => {
           <Icon path={I.panel} className="icon--sm" /> {translate('popup.openSidePanel')}
         </button>
       </nav>
+
+      {report && (
+        <AutofillResults
+          report={report}
+          open={resultsOpen}
+          onToggle={() => setResultsOpen((open) => !open)}
+        />
+      )}
     </div>
   );
 };

@@ -324,6 +324,15 @@ export async function regenerateRecoveryShares(): Promise<{
 }
 
 /**
+ * Open the Options app at a specific page (and optional action route, e.g.
+ * `profiles` + `new`). Navigation state is carried only in the URL hash.
+ */
+export async function openOptionsAt(page?: string, action?: string): Promise<void> {
+  const hash = page ? `#${page}${action ? `/${action}` : ''}` : '';
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`src/options/index.html${hash}`) });
+}
+
+/**
  * Ensure the extension has host access for a URL's origin, requesting the
  * optional host permission when needed. Must be called from a user-gesture
  * handler (button click) so Chrome can show the consent prompt.

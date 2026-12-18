@@ -20,6 +20,8 @@ export interface WriteResult {
   reason?: string;
 }
 
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 const normalized = (value: string | null | undefined): string =>
   (value || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -101,7 +103,8 @@ function setSelectValue(field: HTMLSelectElement, value: string): WriteResult {
   dispatch(field, 'input');
   dispatch(field, 'change');
   field.blur?.();
-  return { ok: true };
+  // Verify the page kept the selection instead of resetting it.
+  return field.value === match.value ? { ok: true } : { ok: false, reason: 'select-not-applied' };
 }
 
 function setRadioValue(field: HTMLInputElement, value: string): WriteResult {
@@ -204,14 +207,14 @@ export interface FillPlanOutcome {
  * Writes Confirmed entries only. Needs-review entries stay untouched until the
  * user approves them; skipped entries are never written. Never submits.
  */
-export function writeFillPlan(
+export async function writeFillPlan(
   plan: ReadonlyArray<{
     status: 'Confirmed' | 'Needs review' | 'Skipped';
     descriptor?: FieldDescriptor;
     value?: string;
     canonical?: string;
   }>,
-): FillPlanOutcome {
+): Promise<FillPlanOutcome> {
   let filled = 0;
   let skipped = 0;
   let needsReview = 0;
@@ -229,9 +232,19 @@ export function writeFillPlan(
     }
     if (entry.status !== 'Confirmed' || !entry.descriptor || !entry.value) continue;
 
-    const result = writeValue(entry.descriptor, entry.value);
+    let result = writeValue(entry.descriptor, entry.value);
+    // Dependent dropdowns populate asynchronously after their parent changes.
+    // Retry a bounded number of times; never choose an arbitrary option.
+    if (!result.ok && entry.descriptor.type === 'select' && result.reason === 'no-matching-option') {
+      for (let attempt = 0; attempt < 5 && !result.ok; attempt++) {
+        await delay(400);
+        result = writeValue(entry.descriptor, entry.value);
+      }
+    }
+
     if (result.ok) {
       filled++;
+      if (entry.descriptor.type === 'select') await delay(80);
     } else {
       const reason = result.reason || 'write-failed';
       const policySkip = [

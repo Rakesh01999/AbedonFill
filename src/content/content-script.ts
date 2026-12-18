@@ -1,4 +1,4 @@
-import { inspectPage } from '@/autofill/detection/inspector';
+import { inspectPage, expandRepeatedSections } from '@/autofill/detection/inspector';
 import { writeFillPlan } from '@/content/writer';
 
 const ABEDON_READY = '__ABEDON_READY__';
@@ -21,57 +21,46 @@ if (!(window as any)[ABEDON_READY]) {
         }
 
         case 'EXECUTE_FILL': {
-          try {
-            const { plan } = message.payload;
-
-            // Fill only confirmed entries
-            // Needs review entries require explicit user approval - never auto-fill
-            // Skipped entries are skipped (passwords, CAPTCHA, OTP, payment, etc.)
-            const result = writeFillPlan(plan as any);
-
-            sendResponse({
-              status: 'fill-completed',
-              filled: result.filled,
-              needsReview: result.needsReview,
-              skipped: result.skipped,
-              failed: result.failed,
-              failures: result.failures,
-              total: plan.length,
-            });
-          } catch (e) {
-            sendResponse({
-              status: 'error',
-              message: (e as Error).message,
-            });
-          }
+          const plan = message.payload?.plan ?? [];
+          writeFillPlan(plan as any)
+            .then((result) => {
+              sendResponse({
+                status: 'fill-completed',
+                filled: result.filled,
+                needsReview: result.needsReview,
+                skipped: result.skipped,
+                failed: result.failed,
+                failures: result.failures,
+                total: plan.length,
+              });
+            })
+            .catch((e: Error) => sendResponse({ status: 'error', message: e.message }));
           break;
         }
 
         case 'EXECUTE_FILL_APPROVED': {
-          try {
-            const { fillPlan, confirmedIds } = message.payload;
+          const { fillPlan, confirmedIds } = message.payload;
+          writeFillPlan(fillPlan as any)
+            .then((result) => {
+              sendResponse({
+                status: 'fill-completed',
+                filled: result.filled,
+                needsReview: result.needsReview,
+                skipped: result.skipped,
+                failed: result.failed,
+                failures: result.failures,
+                total: fillPlan.length,
+                confirmedIds,
+              });
+            })
+            .catch((e: Error) => sendResponse({ status: 'error', message: e.message }));
+          break;
+        }
 
-            // Fill only confirmed entries
-            // Needs review entries require explicit user approval - never auto-fill
-            // Skipped entries are skipped (passwords, CAPTCHA, OTP, payment, etc.)
-            const result = writeFillPlan(fillPlan as any);
-
-            sendResponse({
-              status: 'fill-completed',
-              filled: result.filled,
-              needsReview: result.needsReview,
-              skipped: result.skipped,
-              failed: result.failed,
-              failures: result.failures,
-              total: fillPlan.length,
-              confirmedIds,
-            });
-          } catch (e) {
-            sendResponse({
-              status: 'error',
-              message: (e as Error).message,
-            });
-          }
+        case 'EXPAND_REPEATED_SECTIONS': {
+          expandRepeatedSections(message.payload || {})
+            .then((counts) => sendResponse({ status: 'expanded', counts }))
+            .catch((e: Error) => sendResponse({ status: 'error', message: e.message }));
           break;
         }
 

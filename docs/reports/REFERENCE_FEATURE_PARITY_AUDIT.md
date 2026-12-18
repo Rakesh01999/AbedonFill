@@ -264,3 +264,16 @@ These have no Reference equivalent and are product strengths: encrypted vault an
 - Phone SMS Sync is a cross-device system; its real-world behavior depends on an Android device, a SIM and the local network, none of which were exercised here.
 - The Primary browser checks for navigation were performed in Playwright’s Chromium with the unpacked `dist/` build; Google Chrome 159 no longer honors `--load-extension`.
 - The Reference repository was not modified in any way.
+
+---
+
+## Current status (added 2026-12-18, documentation audit)
+
+This is a dated parity snapshot and its status counts are historical. It was
+written before the 2026-12-18 feature-completion pass, which implemented the
+then-missing SMS Sync stack (gateway, Android companion, Native Messaging
+Companion) and CV/PDF/OCR import. See
+[FEATURE_COMPLETION_IMPLEMENTATION.md](FEATURE_COMPLETION_IMPLEMENTATION.md),
+[NATIVE_MESSAGING_COMPANION.md](NATIVE_MESSAGING_COMPANION.md) and the
+reconciled tracker in [../TASKS.md](../TASKS.md). Real-device SMS verification
+and macOS/Linux companion hosts remain open.

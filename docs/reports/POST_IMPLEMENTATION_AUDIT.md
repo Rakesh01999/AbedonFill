@@ -454,3 +454,16 @@ None found. I found no path that exposes a passphrase or raw key, stores vault p
 | QA | **Not green.** Type-check and production build pass; unit and e2e suites fail. Independent browser checks passed for the audited happy paths, but they are not a substitute for a working regression suite. |
 
 **Net assessment:** the feature work is real and largely correct in the happy path, and the security architecture is fundamentally sound. The project is **not release-ready** because the automated test baseline is red (H-1), the backup-passphrase and default-password issues (H-2, H-3) are unresolved, and several medium-severity compatibility and integrity defects (M-1, M-2, M-4, M-5, M-8, M-9) affect exactly the data-portability features this implementation phase added. Fixing the Vitest exclude configuration and the IndexedDB mock, deciding whether recovery shares are a real feature or should be removed from the UI, and strengthening the backup-passphrase flow would move the project substantially toward a defensible release.
+
+---
+
+## Current status (added 2026-12-18, documentation audit)
+
+Historical snapshot (2026-12-17). Its central conclusions still hold unless a
+later report says otherwise: the automated baseline is red, the
+`initialize('default-password')` fallback exists, recovery shares are not
+cryptographically meaningful, and backup passphrase policy is weak. The
+2026-12-18 run recorded in [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md)
+shows 32 failing tests (down from 36) with the same root causes. No source
+change was made during the documentation audits, so findings not explicitly
+re-verified should be treated as open; [../TASKS.md](../TASKS.md) tracks them.

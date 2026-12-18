@@ -46,6 +46,31 @@ import { isSafeHttpUrl, safeFileSlug, MAX_TRANSFER_JSON_BYTES } from '@/core/tra
 
 type Page = 'overview' | 'profiles' | 'applications' | 'documents' | 'security' | 'backup' | 'autofill' | 'language' | 'privacy';
 
+const OPTIONS_PAGES: Page[] = [
+  'overview', 'profiles', 'applications', 'documents', 'security',
+  'backup', 'autofill', 'language', 'privacy',
+];
+/** Last visited page, used only when the options page is opened without a hash. */
+const LAST_PAGE_KEY = 'optionsLastPage';
+
+interface OptionsRoute { page: Page; action?: string; valid: boolean }
+
+const isOptionsPage = (value: string): value is Page =>
+  (OPTIONS_PAGES as string[]).includes(value);
+
+/** Parse `#page` or `#page/action` (e.g. `#profiles/new`). Unknown pages fall
+ *  back to Overview; the `valid` flag lets the caller normalize the URL. */
+function parseOptionsRoute(hash: string): OptionsRoute {
+  const raw = hash.replace(/^#\/?/, '').trim();
+  if (!raw) return { page: 'overview', valid: true };
+  const [pagePart, actionPart] = raw.split('/');
+  const valid = isOptionsPage(pagePart);
+  return { page: valid ? pagePart : 'overview', action: actionPart || undefined, valid };
+}
+
+const optionsRouteHash = (page: Page, action?: string): string =>
+  `#${page}${action ? `/${action}` : ''}`;
+
 /* ---------- small icon set (inline SVG, currentColor) ---------- */
 const Icon = ({ path, className = 'icon' }: { path: React.ReactNode; className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{path}</svg>
@@ -662,7 +687,8 @@ const Options: React.FC = () => {
   const [unlocked, setUnlocked] = React.useState(false);
   const [passphrase, setPassphrase] = React.useState('');
   const [showPass, setShowPass] = React.useState(false);
-  const [page, setPage] = React.useState<Page>('overview');
+  const [page, setPage] = React.useState<Page>(() => parseOptionsRoute(window.location.hash).page);
+  const [routeAction, setRouteAction] = React.useState<string | undefined>(() => parseOptionsRoute(window.location.hash).action);
   const [error, setError] = React.useState('');
   const [status, setStatus] = React.useState('');
 
@@ -842,11 +868,62 @@ const Options: React.FC = () => {
     }
   }, [appEditorOpen, appEditingId]);
 
-  const go = (p: Page) => {
+  /* ---------- page routing / persistence ----------
+   * The Options app is a single page, so the selected page lives in the URL
+   * hash (`#documents`, `#profiles/new`). That makes reload, direct links and
+   * back/forward work without a routing dependency. Only the page id is
+   * persisted (never vault data or keys). */
+  React.useEffect(() => {
+    const onHashChange = () => {
+      const route = parseOptionsRoute(window.location.hash);
+      setPage(route.page);
+      setRouteAction(route.action);
+      setNavOpen(false);
+      setError('');
+      setStatus('');
+      if (route.page === 'autofill' || route.page === 'overview') void refreshSites();
+      void chrome.storage.local.set({ [LAST_PAGE_KEY]: route.page });
+      if (!route.valid) window.history.replaceState(null, '', optionsRouteHash('overview'));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [refreshSites]);
+
+  // Reopening Options (no hash) returns to the last page, when practical.
+  React.useEffect(() => {
+    if (window.location.hash) return;
+    let cancelled = false;
+    chrome.storage.local.get([LAST_PAGE_KEY]).then((stored) => {
+      if (cancelled || window.location.hash) return;
+      const saved = stored[LAST_PAGE_KEY];
+      if (typeof saved === 'string' && isOptionsPage(saved) && saved !== 'overview') {
+        window.history.replaceState(null, '', optionsRouteHash(saved));
+        setPage(saved);
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  // Deep links with an action (`#profiles/new`, `#applications/new`) open the
+  // corresponding form once, then collapse to the plain page route so a
+  // later reload/back does not unexpectedly reopen an empty form.
+  React.useEffect(() => {
+    if (!routeAction) return;
+    if (page === 'profiles' && routeAction === 'new') startNew();
+    else if (page === 'applications' && routeAction === 'new') startNewApp();
+    setRouteAction(undefined);
+    window.history.replaceState(null, '', optionsRouteHash(page));
+  }, [routeAction, page]);
+
+  /** Single navigation entry point for sidebar, mobile menu and shortcuts. */
+  const go = (p: Page, action?: string) => {
     setNavOpen(false); // collapse the mobile menu after navigating
     setPage(p);
     setError('');
     setStatus('');
+    const next = optionsRouteHash(p, action);
+    if (window.location.hash !== next) window.location.hash = next.slice(1);
+    void chrome.storage.local.set({ [LAST_PAGE_KEY]: p });
     if (p === 'autofill' || p === 'overview') void refreshSites();
   };
 
@@ -1455,7 +1532,7 @@ const Options: React.FC = () => {
       setStatus(translate('doc.statusAdded'));
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setError(translatef('doc.errAddFailed', (e as Error).message));
       return false;
     }
   };
@@ -1615,14 +1692,16 @@ const Options: React.FC = () => {
           <span className="stat-card__label">{translate('ov.vaultLabel')}</span>
           <span className="stat-card__value">{translate('ov.vaultValue')}</span>
           <span className="stat-card__hint">{translate('ov.vaultHint')}</span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}</button>
+          {securityEnabled && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={handleLock}><Icon path={I.lock} className="icon--sm" />{translate('opt.lockVault')}</button>
+          )}
         </div>
         <div className="stat-card">
           <span className="stat-card__icon"><Icon path={I.user} className="icon--lg" /></span>
           <span className="stat-card__label">{translate('pr.savedTitle')}</span>
           <span className="stat-card__value">{profiles.length}</span>
           <span className="stat-card__hint">{profiles.length ? translate('ov.profilesHint') : translate('ov.profilesHintEmpty')}</span>
-          <button type="button" className="btn btn--primary btn--sm" onClick={() => { startNew(); setPage('profiles'); }}>
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => go('profiles', 'new')}>
             <Icon path={I.plus} className="icon--sm" /> {profiles.length ? translate('ov.newProfile') : translate('ov.createProfile')}
           </button>
         </div>
@@ -1638,7 +1717,7 @@ const Options: React.FC = () => {
           <span className="stat-card__label">{translate('ov.backupLabel')}</span>
           <span className="stat-card__value">{translate('ov.backupValue')}</span>
           <span className="stat-card__hint">{translate('ov.backupHint')}</span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={handleExport}><Icon path={I.download} className="icon--sm" />{translate('ov.exportBackup')}</button>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => go('backup')}><Icon path={I.download} className="icon--sm" />{translate('ov.exportBackup')}</button>
         </div>
       </div>
 
@@ -1668,13 +1747,13 @@ const Options: React.FC = () => {
         <h2 className="card-title">{translate('ov.yourProfiles')}</h2>
         <p className="card-sub">{translate('ov.yourProfilesSub')}</p>
         {profiles.length === 0 ? (
-          <p className="hint">{translate('ov.noProfilesYet')} <button type="button" className="btn btn--primary btn--sm" onClick={() => { startNew(); setPage('profiles'); }}>{translate('ov.createFirst')}</button></p>
+          <p className="hint">{translate('ov.noProfilesYet')} <button type="button" className="btn btn--primary btn--sm" onClick={() => go('profiles', 'new')}>{translate('ov.createFirst')}</button></p>
         ) : (
           <div className="stack">
             {profiles.slice(0, 5).map((p) => (
               <div className="doc-row" key={p.id}>
                 <span><strong>{p.label}</strong>{p.fullName && p.fullName !== p.label ? <span className="muted"> · {p.fullName}</span> : ''}{p.mobile ? <span className="muted"> · {p.mobile}</span> : ''}</span>
-                <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadForEdit(p.id)}>{translate('common.edit')}</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => { go('profiles'); void loadForEdit(p.id); }}>{translate('common.edit')}</button>
               </div>
             ))}
           </div>

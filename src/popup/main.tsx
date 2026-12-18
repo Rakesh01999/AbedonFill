@@ -14,6 +14,7 @@ import {
   onVaultLockBroadcast,
   listApplications,
   createApplication,
+  openOptionsAt,
   type ProfileSummary,
 } from '@/shared/autofill-client';
 import { translate, translatef, useLanguage } from '@/localization/i18n';
@@ -239,6 +240,15 @@ export const Popup: React.FC = () => {
     }
   };
 
+  const openOptions = async (page?: string, action?: string) => {
+    try {
+      await openOptionsAt(page, action);
+      window.close();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const openSidePanel = async () => {
     const tab = await getActiveTab();
     if (tab.id && chrome.sidePanel?.open) {
@@ -363,7 +373,7 @@ export const Popup: React.FC = () => {
             <span className="empty-icon"><Icon path={I.user} className="icon--lg" /></span>
             <p className="empty-card__title">{translate('popup.noProfilesTitle')}</p>
             <p className="empty-card__text">{translate('popup.noProfilesText')}</p>
-            <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
+            <button type="button" className="btn btn--secondary" onClick={() => void openOptions('profiles', 'new')}>
               {translate('popup.createProfile')}
             </button>
           </div>
@@ -474,7 +484,7 @@ export const Popup: React.FC = () => {
           <button type="button" className="btn btn--secondary" onClick={handleTrackPage} disabled={busy}>
             {translate('popup.trackPage')}
           </button>
-          <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
+          <button type="button" className="btn btn--secondary" onClick={() => void openOptions('applications')}>
             {translate('popup.openTracker')}
           </button>
         </div>
@@ -482,7 +492,7 @@ export const Popup: React.FC = () => {
 
       {/* Navigation */}
       <nav className="popup__nav" aria-label={translate('popup.manageProfiles')}>
-        <button type="button" className="btn btn--secondary" onClick={() => chrome.runtime.openOptionsPage()}>
+        <button type="button" className="btn btn--secondary" onClick={() => void openOptions('profiles')}>
           <Icon path={I.settings} className="icon--sm" /> {translate('popup.manageProfiles')}
         </button>
         <button type="button" className="btn btn--secondary" onClick={openSidePanel}>

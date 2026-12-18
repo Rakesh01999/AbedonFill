@@ -16,7 +16,11 @@ export function normalizeLabel(text: string): string {
   result = result.replace(/\s+/g, ' ').trim();
   result = result.toLowerCase();
   result = result.replace(/['\"`]/g, '');
-  return result;
+  // Colons, asterisks and brackets are decoration on real-world labels
+  // ("Email address:", "* Phone", "Name (required)"). Keep underscores and
+  // hyphens because the dictionary uses them as distinct aliases.
+  result = result.replace(/[*:;,.!?()[\]{}।]+/g, ' ');
+  return result.replace(/\s+/g, ' ').trim();
 }
 
 export const aliasDictionary: AliasDictionary = {
@@ -27,10 +31,17 @@ export const aliasDictionary: AliasDictionary = {
     { alias: 'full_name', canonical: 'fullName' },
     { alias: 'fullname', canonical: 'fullName' },
     { alias: 'name', canonical: 'fullName' },
-    { alias: 'first name', canonical: 'fullName' },
-    { alias: 'first_name', canonical: 'fullName' },
-    { alias: 'last name', canonical: 'fullName' },
-    { alias: 'last_name', canonical: 'fullName' },
+    { alias: 'candidate name', canonical: 'fullName' },
+    { alias: 'candidates name', canonical: 'fullName' },
+    { alias: 'applicant name', canonical: 'fullName' },
+    { alias: 'name of applicant', canonical: 'fullName' },
+    { alias: 'first name', canonical: 'firstName' },
+    { alias: 'first_name', canonical: 'firstName' },
+    { alias: 'given name', canonical: 'firstName' },
+    { alias: 'last name', canonical: 'lastName' },
+    { alias: 'last_name', canonical: 'lastName' },
+    { alias: 'surname', canonical: 'lastName' },
+    { alias: 'family name', canonical: 'lastName' },
 
     // Bangla personal aliases
     { alias: 'নাম', canonical: 'nameBn' },
@@ -169,7 +180,8 @@ export const aliasDictionary: AliasDictionary = {
 
     // Skills
     { alias: 'skill', canonical: 'name' },
-    { alias: 'skills', canonical: 'name' },
+    { alias: 'skills', canonical: 'skills' },
+    { alias: 'languages', canonical: 'languages' },
     { alias: 'skill name', canonical: 'name' },
     { alias: 'skillset', canonical: 'name' },
     { alias: 'category', canonical: 'category' },
@@ -177,49 +189,18 @@ export const aliasDictionary: AliasDictionary = {
     { alias: 'language', canonical: 'category' },
     { alias: 'certification', canonical: 'category' },
 
-    // Division
-    { alias: 'division_bn', canonical: 'division' },
-    { alias: 'division name bn', canonical: 'division' },
-
-    // District
-    { alias: 'district_bn', canonical: 'district' },
-    { alias: 'district name bn', canonical: 'district' },
-
-    // Upazila
-    { alias: 'upazila_bn', canonical: 'upazila' },
-    { alias: 'upazila name bn', canonical: 'upazila' },
-    { alias: 'thana bn', canonical: 'upazila' },
-
-    // Postcode
-    { alias: 'postcode_bn', canonical: 'postcode' },
-    { alias: 'postal code bn', canonical: 'postcode' },
-
-    // Present address bn
-    { alias: 'বর্তমান ঠিকানা', canonical: 'presentAddress' },
-    { alias: 'present address bn', canonical: 'presentAddress' },
-
-    // Permanent address bn
-    { alias: 'স্থায়ী ঠিকানা', canonical: 'permanentAddress' },
-    { alias: 'permanent address bn', canonical: 'permanentAddress' },
-
-    // Father name bn
-    { alias: 'পিতার নাম', canonical: 'fatherName' },
-    { alias: 'father name bn', canonical: 'fatherName' },
-
-    // Mother name bn
-    { alias: 'মাতার নাম', canonical: 'motherName' },
-    { alias: 'mother name bn', canonical: 'motherName' },
-
-    // Spouse name bn
-    { alias: 'পার্থক্য নাম', canonical: 'spouseName' },
-    { alias: 'spouse name bn', canonical: 'spouseName' },
+    // Bangla forms. (The old English pseudo-aliases like "district_bn" were
+    // removed: they collided with any field literally named "*_bn".)
+    { alias: 'উপজেলা', canonical: 'upazila' },
+    { alias: 'থানা', canonical: 'upazila' },
+    { alias: 'পোস্ট কোড', canonical: 'postcode' },
+    { alias: 'পিতার নাম', canonical: 'fatherBn' },
+    { alias: 'মাতার নাম', canonical: 'motherBn' },
+    { alias: 'স্ত্রীর নাম', canonical: 'spouseName' },
+    { alias: 'কোটা', canonical: 'quota' },
 
     // Quota
     { alias: 'quotatype', canonical: 'quota' },
-    { alias: 'quotatype bn', canonical: 'quota' },
-
-    // Departmental status
-    { alias: 'dep_status bn', canonical: 'depStatus' },
 
     // Family names (English forms; apostrophes are stripped by normalizeLabel,
     // so "Father's Name" arrives as "fathers name")
@@ -259,6 +240,47 @@ export const aliasDictionary: AliasDictionary = {
     { alias: 'masters result', canonical: 'masResult' },
     { alias: 'masters exam', canonical: 'masExam' },
     { alias: 'masters year', canonical: 'masYear' },
+
+    // Identity / contact extras
+    { alias: 'nid', canonical: 'nid' },
+    { alias: 'national id', canonical: 'nid' },
+    { alias: 'national id number', canonical: 'nid' },
+    { alias: 'passport', canonical: 'passport' },
+    { alias: 'passport number', canonical: 'passport' },
+    { alias: 'birth registration', canonical: 'birthRegNo' },
+    { alias: 'birth registration number', canonical: 'birthRegNo' },
+    { alias: 'post office', canonical: 'post' },
+    { alias: 'present post office', canonical: 'post' },
+    { alias: 'professional summary', canonical: 'professionalSummary' },
+    { alias: 'career summary', canonical: 'professionalSummary' },
+    { alias: 'summary', canonical: 'professionalSummary' },
+    { alias: 'objective', canonical: 'professionalSummary' },
+    { alias: 'career objective', canonical: 'professionalSummary' },
+    { alias: 'firstname', canonical: 'firstName' },
+    { alias: 'lastname', canonical: 'lastName' },
+    { alias: 'telephone', canonical: 'mobile' },
+    { alias: 'cell phone', canonical: 'mobile' },
+    { alias: 'home phone', canonical: 'mobile' },
+    { alias: 'confirm mobile', canonical: 'mobileConfirm' },
+    { alias: 'confirm mobile number', canonical: 'mobileConfirm' },
+    { alias: 'state', canonical: 'division' },
+    { alias: 'city', canonical: 'district' },
+    { alias: 'religion', canonical: 'religion' },
+    { alias: 'care of', canonical: 'careOf' },
+    { alias: 'computer efficiency', canonical: 'experienceComputer' },
+    { alias: 'efficiency in word email fax', canonical: 'experienceComputer' },
+    { alias: 'computer literacy', canonical: 'experienceComputer' },
+    { alias: 'typing speed', canonical: 'experienceSatlipi' },
+    { alias: 'gra institute', canonical: 'graInstitute' },
+    { alias: 'gra exam', canonical: 'graExam' },
+    { alias: 'gra result', canonical: 'graResult' },
+    { alias: 'gra year', canonical: 'graYear' },
+    { alias: 'mas institute', canonical: 'masInstitute' },
+    { alias: 'mas exam', canonical: 'masExam' },
+    { alias: 'mas result', canonical: 'masResult' },
+    { alias: 'mas year', canonical: 'masYear' },
+    { alias: 'ssc', canonical: 'sscExam' },
+    { alias: 'hsc', canonical: 'hscExam' },
   ],
 };
 

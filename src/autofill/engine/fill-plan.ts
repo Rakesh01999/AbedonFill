@@ -19,6 +19,7 @@ export interface FillPlanEntry {
   value: string;
   status: 'Confirmed' | 'Needs review' | 'Skipped';
   reason: string;
+  reasonCode: string;
   mask: boolean;
   confidence: number;
 }
@@ -170,25 +171,25 @@ function classifyStatus(
   canonical: CanonicalField,
   field: FieldDescriptor,
   value: string,
-): { status: 'Confirmed' | 'Needs review' | 'Skipped'; reason: string; mask: boolean } {
+): { status: 'Confirmed' | 'Needs review' | 'Skipped'; reason: string; reasonCode: string; mask: boolean } {
   if (isHardSkipField(field)) {
-    return { status: 'Skipped', reason: 'Unsupported sensitive field', mask: true };
+    return { status: 'Skipped', reason: 'Unsupported sensitive field', reasonCode: 'unsupported', mask: true };
   }
   if (field.maxLength && value.length > field.maxLength) {
-    return { status: 'Skipped', reason: 'Value is longer than the field allows', mask: false };
+    return { status: 'Skipped', reason: 'Value is longer than the field allows', reasonCode: 'value-too-long', mask: false };
   }
   if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-    return { status: 'Skipped', reason: 'Not a valid email address', mask: false };
+    return { status: 'Skipped', reason: 'Not a valid email address', reasonCode: 'invalid-email', mask: false };
   }
   if (field.type === 'date' && !normalizeDateForInput(value)) {
-    return { status: 'Skipped', reason: 'Date could not be normalized', mask: false };
+    return { status: 'Skipped', reason: 'Date could not be normalized', reasonCode: 'invalid-date', mask: false };
   }
   if (field.type === 'select' && Array.isArray(field.options) && field.options.length > 0) {
     const options = field.options.filter(
       (option): option is { value: string; label: string } => !!option && typeof option === 'object',
     );
     if (options.length && !findMatchingOption(value, options)) {
-      return { status: 'Skipped', reason: 'No matching option in this dropdown', mask: false };
+      return { status: 'Skipped', reason: 'No matching option in this dropdown', reasonCode: 'no-matching-option', mask: false };
     }
   }
 
@@ -197,16 +198,17 @@ function classifyStatus(
     return {
       status: confidence >= 0.4 ? 'Needs review' : 'Skipped',
       reason: 'Sensitive field - requires user approval',
+      reasonCode: confidence >= 0.4 ? 'sensitive-review' : 'low-confidence',
       mask: true,
     };
   }
   if (confidence >= HIGH_CONFIDENCE_THRESHOLD) {
-    return { status: 'Confirmed', reason: 'High-confidence match', mask: false };
+    return { status: 'Confirmed', reason: 'High-confidence match', reasonCode: 'high-confidence', mask: false };
   }
   if (confidence >= 0.6) {
-    return { status: 'Needs review', reason: 'Medium confidence - review required', mask: false };
+    return { status: 'Needs review', reason: 'Medium confidence - review required', reasonCode: 'medium-confidence', mask: false };
   }
-  return { status: 'Skipped', reason: 'Low confidence - field not filled', mask: false };
+  return { status: 'Skipped', reason: 'Low confidence - field not filled', reasonCode: 'low-confidence', mask: false };
 }
 
 /** Generate a fill plan from a match result and profile data. */
@@ -227,6 +229,7 @@ export function generateFillPlan(result: MatchResult, profile: ProfileData): Fil
       value,
       status: classification.status,
       reason: classification.reason,
+      reasonCode: classification.reasonCode,
       mask: classification.mask,
       confidence: candidate.confidence,
     });

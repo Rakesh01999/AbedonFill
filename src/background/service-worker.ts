@@ -821,16 +821,18 @@ async function handleGetFillPlan(
         ? candidates.map((c: any) => adapter.enhanceMatchCandidate(c, profile))
         : candidates;
       const plan = generateFillPlan({ ...result, candidates: enhanced }, profile);
-      if (plan.length === 0 && enhanced.length > 0 && enhanced[0].confidence >= 0.6) {
-        // The field was recognized but the selected profile has no value for
-        // it. Report that explicitly instead of letting it disappear.
+      if (plan.length === 0 && enhanced.length > 0) {
+        // The field was recognized but no plan entry could be produced (no
+        // saved value, or too little confidence). Report it explicitly.
         const candidate = enhanced[0];
+        const lowConfidence = candidate.confidence < 0.6;
         entries.push({
           canonical: candidate.canonical,
           label: getLabel(candidate.canonical),
           value: '',
           status: 'Skipped',
-          reason: 'No saved value in this profile',
+          reason: lowConfidence ? 'Low confidence - field not filled' : 'No saved value in this profile',
+          reasonCode: lowConfidence ? 'low-confidence' : 'no-profile-value',
           mask: isSensitiveCanonical(candidate.canonical),
           confidence: candidate.confidence,
           descriptor,
@@ -939,6 +941,7 @@ async function handleExecuteFillApproved(
 
     const totals = { filled: 0, needsReview: 0, skipped: 0, total: 0, failed: 0 };
     const frameErrors: Array<{ frameId: number; message: string }> = [];
+    const failures: Array<{ id: string; reason: string; frameId: number }> = [];
     for (const [frameId, entries] of byFrame) {
       try {
         const send = () =>
@@ -969,13 +972,16 @@ async function handleExecuteFillApproved(
         totals.skipped += Number(response?.skipped ?? 0);
         totals.failed += Number(response?.failed ?? 0);
         totals.total += entries.length;
+        for (const failure of response?.failures ?? []) {
+          failures.push({ ...failure, frameId });
+        }
       } catch (frameError) {
         frameErrors.push({ frameId, message: (frameError as Error).message });
       }
     }
 
     await touchActivity();
-    return { status: 'fill-completed', ...totals, frameErrors };
+    return { status: 'fill-completed', ...totals, failures, frameErrors };
   } catch (e) {
     console.error('Failed to execute fill:', e);
     return { status: 'error', message: (e as Error).message };

@@ -402,6 +402,8 @@ export interface FillOutcome {
   failed: number;
   total: number;
   action: string;
+  failures: Array<{ id: string; reason: string; frameId?: number }>;
+  frameErrors: Array<{ frameId: number; message: string }>;
 }
 
 /**
@@ -476,6 +478,8 @@ export async function executeFillPlan(
     failed: Number(execResp.failed ?? 0),
     total: Number(execResp.total ?? fillPlan.length),
     action,
+    failures: Array.isArray(execResp.failures) ? execResp.failures : [],
+    frameErrors: Array.isArray(execResp.frameErrors) ? execResp.frameErrors : [],
   };
 }
 

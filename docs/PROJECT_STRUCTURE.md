@@ -16,6 +16,10 @@ AbedonFill/
 ├── playwright.config.ts
 ├── tailwind.config.cjs            # v3-style config; see "Known mismatches"
 ├── public/icons/                  # icon16/48/128.png (transparent placeholders) + README; copied to dist/icons/
+├── public/vendor/                 # Local-only third-party runtimes: pdfjs/, tesseract/, qrcode/
+├── companion/                     # Separate companion projects (not part of the extension build)
+│   ├── sms-gateway/               # Dependency-free Node gateway (server.mjs, gateway.mjs, sms-parser.mjs, test/)
+│   └── android-sms/               # Android Studio companion app (Java, Gradle)
 ├── LICENSE                        # MIT — do not modify
 ├── AGENTS.md                      # local-only dev instructions (gitignored)
 ├── dist/                          # GENERATED build output (gitignored; see DEVELOPMENT_WORKFLOW.md)
@@ -48,9 +52,11 @@ AbedonFill/
 │   │   ├── repositories/profiles.ts, education.ts, experience.ts, documents.ts
 │   │   ├── backup/export.ts
 │   │   ├── transfer/common.ts, profile-transfer.ts, application-transfer.ts, report.ts
+│   │   ├── cv-import.ts
+│   │   ├── sample-data.ts
 │   │   └── errors.ts
-│   ├── localization/i18n.ts, cv-import.ts, bd-reference-data.ts
-│   └── shared/autofill-client.ts
+│   ├── localization/i18n.ts, bd-reference-data.ts
+│   └── shared/autofill-client.ts, sms-gateway-client.ts
 ├── tests/
 │   ├── unit/...                   # 16 files, run by Vitest (happy-dom)
 │   └── e2e/...                    # 3 files, run by Playwright (excluded from Vitest)
@@ -61,7 +67,7 @@ AbedonFill/
 
 | File | Responsibility |
 |---|---|
-| `manifest.json` | MV3 definition: popup/options/side-panel entry points, background service worker (TS source path, transformed by CRXJS at build), permissions `storage, activeTab, sidePanel, scripting`, `host_permissions: []`. No icons, no `content_scripts`, no `web_accessible_resources`. |
+| `manifest.json` | MV3 definition: popup/options/side-panel entry points, background service worker (TS source path, transformed by CRXJS at build), permissions `storage, activeTab, sidePanel, scripting, alarms`, `host_permissions: []`, optional `http://*/*` + `https://*/*` host access requested on demand, and an extension-pages CSP with `wasm-unsafe-eval` for the local OCR fallback. Icons and no declarative `content_scripts` / `web_accessible_resources`. |
 | `vite.config.ts` | CRXJS plugin fed with `manifest.json`; `vite-tsconfig-paths` resolves `@/*`; build output `dist/` (`emptyOutDir: true`); Rollup inputs are popup + options entries (side panel and service worker come from the manifest via CRXJS). Also contains an SCSS `additionalData` pointing at `src/index.css`, which does not exist (inert — no SCSS is imported). |
 | `tsconfig.json` | `strict`, `noEmit: true`, `jsx: react-jsx`, path alias `@/* -> src/*`, includes only `src/**`. |
 | `package.json` | Scripts: `dev`, `build` (`tsc && vite build`), `preview`, `test` (`vitest run`). No `typecheck` or Playwright script. |
@@ -107,15 +113,15 @@ AbedonFill/
 ### Localization (`src/localization/`) — wired into popup, options, and side panel
 - `i18n.ts` — complete `en`/`bn` catalog (600+ keys covering every surface, including placeholders, tracker statuses, import/export and validation messages), `translate()`/`translatef()`, reactive `useLanguage()` hook, language persisted via `chrome.storage.local` (`language` key) and synced live across surfaces with `chrome.storage.onChanged`.
 - `bd-reference-data.ts` — Static BD divisions/districts/upazilas/postcodes, education boards, degree/result types. Not imported anywhere.
-- `cv-import.ts` — CV/OCR framework types and validators (`validateCvField`, `mapOcrEducation/Experience`); `importCvPdf()` is a skeleton returning empty results (no OCR engine integrated).
+- `cv-import.ts` (in `core/`) — fully local CV import: PDF.js text extraction, on-demand Tesseract OCR fallback for scanned PDFs, and regex/section mapping onto the canonical profile schema (`Partial<ProfileData>`). The user reviews everything in the normal profile form; nothing is written to the vault by the importer.
 
 ## Tests
 
 - `tests/unit/autofill/…` — inspector, fill-plan, alias dictionary (+integration), confidence integration, AFE integration.
-- `tests/unit/crypto/crypto-test.test.ts`, `tests/unit/vault/…` (integration, regression, init, IndexedDB mock, and several `debug*` files), `tests/unit/options/vault-ui.test.ts` + `vault-state-sync.test.ts`, `tests/unit/transfer/transfer-json.test.ts` (profile/application envelope round-trips, legacy shapes, version rejection, prototype pollution, backup restore validation).
+- `tests/unit/crypto/crypto-test.test.ts`, `tests/unit/vault/…` (integration, regression, init, IndexedDB mock, and several `debug*` files), `tests/unit/options/vault-ui.test.ts` + `vault-state-sync.test.ts`, `tests/unit/transfer/transfer-json.test.ts` (profile/application envelope round-trips, legacy shapes, version rejection, prototype pollution, backup restore validation), `tests/unit/cv/cv-import.test.ts` (CV field extraction and schema mapping).
 - `tests/e2e/…` — Playwright browser tests: WebCrypto in Chromium, Teletalk adapter enhancement, backup/restore concept check via persistent context.
 - Known test-health issues: `vault-ui.test.ts` imports `@testing-library/react`, which is not in `package.json`/installed; alias-dictionary tests currently fail on collisions/canonical coverage. See DEVELOPMENT_WORKFLOW.md.
 
 ## Runtime assets
 
-Icons: `public/icons/icon16.png`, `icon48.png`, `icon128.png` are fully transparent placeholders at the correct sizes (CRXJS hard-fails the build on missing manifest assets) — overwrite with the official artwork when supplied; see `public/icons/README.md`. No other image/font assets exist. HTML entry points carry all CSS inline in `<style>` blocks using the Forest Green token palette and the system font stack.
+Icons: `public/icons/icon16.png`, `icon48.png`, `icon128.png` are fully transparent placeholders at the correct sizes (CRXJS hard-fails the build on missing manifest assets) — overwrite with the official artwork when supplied; see `public/icons/README.md`. `public/vendor/` holds the local-only PDF.js, Tesseract and QR runtimes. HTML entry points carry all CSS inline in `<style>` blocks using the Forest Green token palette and the system font stack.

@@ -15,6 +15,15 @@
 - [x] **DAT-01:** Versioned JSON import/export for profiles and applications (individual + bulk, preview, duplicate/conflict strategy, atomic writes, no silent overwrites).
 - [x] **SEC-07b:** Backup schema v2 includes tracker rows; v1 backups remain restorable.
 
+## Feature Completion Pass (2026-12-18)
+- [x] **CV-01:** Local CV/PDF import with on-demand OCR fallback and review in the existing profile form.
+- [x] **SMS-01:** Secure local SMS gateway (pairing, per-request auth, restricted CORS, loopback default, minimal retention).
+- [x] **SMS-02:** Options → SMS Sync page (pairing QR, device status, send, parsed-reply review, save/discard, dev simulator).
+- [x] **SMS-03:** Android companion project (separate Gradle app, minimal SMS permissions, Keystore token storage, explicit sync).
+- [x] **SMP-01:** Marked synthetic sample profiles with explicit load/remove.
+- [ ] **SMS-04:** Real Android device pairing + SMS round-trip (hardware test, not available in this environment).
+- [x] **CV-02:** Browser verification with generated text-based and scanned (image-only) CV PDFs through the loaded extension UI (text path: 6 fields; OCR path: 2 fields, name + email). OCR accuracy on real low-quality scans still needs a manual check.
+
 ## Open Architecture Decisions (Blockers)
 - [x] D-1: Argon2id KDF implementation — completed; test vectors verified; wrong-passphrase rejection tested. SEC-01 operational.
 - [ ] D-2: PIN vs. Passphrase unlock model — vault lock/unlock with 30-min session timer implemented; passphrase required for unlock. Browser-level verification needed for session expiry behavior.
@@ -309,6 +318,41 @@
   - Verification: `docs/TASKS.md` updated; `docs/PRD.md` and `docs/ARCHITECTURE.md` referenced; build artifact verified.
 
 ---
+
+## Feature Completion Checklist (2026-12-18)
+
+- [x] **CV-01:** CV/PDF import (Profiles → Import CV)
+  - Dependencies: existing profile schema + vault
+  - Acceptance: text-based PDFs extract locally; OCR fallback loads only on demand; extracted values map to the existing form; user reviews/edits; save goes through the existing encrypted vault; no external upload.
+  - Verification: `src/core/cv-import.ts` unit tests (5/5); `npx tsc --noEmit`; `npm run build`. Browser import + OCR + vault save verified with generated PDFs; OCR accuracy on real scans remains manual (CV-02).
+
+- [x] **SMS-01:** Local SMS gateway
+  - Dependencies: Node 20+
+  - Acceptance: 256-bit pairing tokens, 5-minute expiry, single use; control + device authentication on every sensitive request; CORS restricted; loopback default; no SMS content persisted; sender allowlist.
+  - Verification: `companion/sms-gateway` `node --test` (12/12), including auth, expiry, single use, CORS, sender filter and persistence checks.
+
+- [x] **SMS-02:** Extension SMS Sync page
+  - Dependencies: SMS-01
+  - Acceptance: connect with control token, pairing QR, device status, unpair, queue SMS with cost confirmation, review parsed replies, save to encrypted profile or discard, dev-only simulator.
+  - Verification: `npx tsc --noEmit`; `npm run build`; gateway API covered by SMS-01 tests. Real phone flow is SMS-04.
+
+- [x] **SMS-03:** Android companion
+  - Dependencies: SMS-01
+  - Acceptance: minimal permissions (SEND_SMS, RECEIVE_SMS, INTERNET, FGS, notifications), explained before request, QR/manual pairing, Keystore-encrypted token, explicit start/stop sync, sender-filtered forwarding, no SMS logging.
+  - Verification: source review only; no Android SDK/device here (SMS-04).
+
+- [ ] **SMS-04:** Real-device acceptance
+  - Dependencies: SMS-02, SMS-03
+  - Acceptance: pair a physical Android phone, send an application SMS, receive and parse the reply, unpair, confirm rejected expired/invalid pairing and unauthorized gateway requests.
+  - Verification: **not run** (requires hardware).
+
+- [x] **SMP-01:** Sample data & simulator
+  - Dependencies: profiles API
+  - Acceptance: explicit load, clearly marked samples, remove only samples, no silent mixing, dev simulator only behind `--dev` + control token.
+  - Verification: loaded 2 samples and removed them in the loaded extension while the real profile survived; marker-based implementation in `src/core/sample-data.ts`; gateway simulator test; `npx tsc --noEmit`.
+
+---
+
 ## Progress Verification Strategy
 
 - **Automated Testing:** Unit tests for crypto (SEC-01, SEC-02, SEC-05), validation (SEC-09), alias matching (AFE-04), form detection (AFE-01), CRUD (VLT-03).

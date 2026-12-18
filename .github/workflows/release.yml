@@ -97,8 +97,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            "release/AbedonFill-v${VERSION}-chrome.zip" \
-            "release/AbedonFill-v${VERSION}-chrome.zip.sha256" \
-            --title "AbedonFill ${GITHUB_REF_NAME}" \
-            --generate-notes
+          NOTES_FILE=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            gh release create "${GITHUB_REF_NAME}" \
+              "release/AbedonFill-v${VERSION}-chrome.zip" \
+              "release/AbedonFill-v${VERSION}-chrome.zip.sha256" \
+              --title "AbedonFill ${GITHUB_REF_NAME}" \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "release/AbedonFill-v${VERSION}-chrome.zip" \
+              "release/AbedonFill-v${VERSION}-chrome.zip.sha256" \
+              --title "AbedonFill ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

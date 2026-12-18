@@ -2,6 +2,8 @@
 
 This guide is for ordinary users. You do **not** need Node.js, npm, a terminal, or the source code.
 
+> **Controlled beta (v0.1.0).** This is an early beta with known security limitations. Do not store highly sensitive personal information, and create a verified encrypted backup before entering real data. It is not a security certification. See [SECURITY.md](SECURITY.md).
+
 > **Screenshots were captured on Windows with Chrome's extension page. Chrome on macOS and Linux looks almost the same; the differences are noted where they matter.**
 
 ---

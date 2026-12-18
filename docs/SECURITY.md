@@ -4,6 +4,10 @@ Last reviewed: **2026-12-18**. This document states what the code actually
 does and what remains unresolved. It deliberately does not claim audits,
 algorithms or recovery capabilities that are not implemented.
 
+> **v0.1.0 is a controlled beta, not a security certification.** Known
+> limitations remain (see §9). Do not store highly sensitive personal
+> information, and keep a verified encrypted backup of anything you enter.
+
 ## 1. Threat model
 
 AbedonFill handles highly sensitive applicant data (identity numbers, date of

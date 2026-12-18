@@ -2,6 +2,8 @@
 
 AbedonFill is a privacy-first Chrome extension that autofills job-application forms from your own encrypted profile vault. Enter your details once and reuse them across government portals, corporate career sites, international job boards and freelance platforms.
 
+> **Controlled beta (v0.1.0).** AbedonFill is an early beta with known security limitations. Do **not** store highly sensitive personal information, keep a **verified encrypted backup**, and read [SECURITY.md](docs/SECURITY.md) before use. This release is **not** a security certification.
+
 ## Install (ordinary users)
 
 **Download the latest release:** https://github.com/Rakesh01999/AbedonFill/releases

@@ -254,20 +254,6 @@ export async function exportBackup(
   return manifest;
 }
 
-/** Save the backup manifest to a file.
- *  The caller typically calls `JSON.stringify(manifest)` and triggers
- *  a download via a Blob link or `chrome.downloads`.
- */
-export function saveBackupFile(manifest: BackupManifest, filename: string): void {
-  const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename || `abedonfill-backup-${new Date().toISOString().split('T')[0]}.json`;
-  a.setAttribute('data-role', 'button');
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export interface RestoreResult {
   profiles: number;

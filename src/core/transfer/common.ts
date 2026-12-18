@@ -126,11 +126,6 @@ export function asString(value: unknown, maxLength = MAX_STRING): string | undef
   return trimmed.slice(0, maxLength);
 }
 
-/** Always returns a string (used for required text fields). */
-export function asText(value: unknown, maxLength = MAX_STRING): string {
-  return asString(value, maxLength) ?? '';
-}
-
 export function asStringArray(value: unknown, maxItems = MAX_ARRAY_ITEMS, maxLength = MAX_SHORT_STRING): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];

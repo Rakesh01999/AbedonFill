@@ -105,39 +105,7 @@ export function getVaultDatabase(): VaultDatabase {
   return dbInstance;
 }
 
-/** Get the profiles store */
-export function getProfilesStore() {
-  return getVaultDatabase().profiles;
-}
 
-/** Get the profiles repository instance (handles encryption/decryption transparently) */
-export function getProfilesRepository() {
-  return new (window as any).AbedonFillProfilesRepository || (() => {
-    // Lazy init - the ProfilesRepository will be registered by the bootstrap
-    // This is a placeholder; in practice, import directly from '@/core/repositories/profiles'
-    throw new Error('ProfilesRepository not initialized');
-  })();
-}
-
-/** Get the education store */
-export function getEducationStore() {
-  return getVaultDatabase().education;
-}
-
-/** Get the experience store */
-export function getExperienceStore() {
-  return getVaultDatabase().experience;
-}
-
-/** Get the documents store */
-export function getDocumentsStore() {
-  return getVaultDatabase().documents;
-}
-
-/** Get the job-application tracker store (encrypted payload rows) */
-export function getApplicationsStore() {
-  return getVaultDatabase().applications;
-}
 
 /** Schema validation using simple runtime checks (no ZOD dependency) */
 export function isValidProfile(data: unknown): data is ProfileData {

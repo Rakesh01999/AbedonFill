@@ -142,7 +142,6 @@ export class ProfilesRepository {
   /** Raw data-key bytes kept only in memory (needed to re-wrap between modes). */
   private dataKeyRaw: ArrayBuffer | null = null;
   private lockState: VaultLockState = 'locked';
-  private readonly SESSION_LIFETIME_MS = 30 * 60 * 1000; // 30 minutes
   private recoveryMaterial: RecoveryKeyMaterial | null = null;
 
   constructor() {
@@ -508,8 +507,6 @@ export class ProfilesRepository {
    */
   async unlock(masterPassword: string): Promise<void> {
     await this.initialize(masterPassword);
-    // Reset session expiration timer
-    this._resetSession();
   }
 
   /** Lock the vault: clear the vault key from memory and set lock state. */
@@ -520,8 +517,6 @@ export class ProfilesRepository {
     this.dataKeyRaw = null;
     this.vaultKey = null;
     this.lockState = 'locked';
-    // Increment session version on lock
-    this._incrementSessionVersion();
   }
 
   /** Create vault on first use with passphrase confirmation.
@@ -550,14 +545,6 @@ export class ProfilesRepository {
     await this.initialize(masterPassword);
   }
 
-  /** Check if the vault has expired due to session timeout. */
-  hasSessionExpired(): boolean {
-    if (this.lockState === 'locked') return true;
-    const lastAccessed = this._getLastAccessedTimestamp();
-    if (!lastAccessed) return false;
-    return Date.now() - lastAccessed > this.SESSION_LIFETIME_MS;
-  }
-
   /** Private: Zeroize the vault key from memory. */
   private _zeroizeKey(): void {
     // In JavaScript we can't truly zeroize memory, but we can:
@@ -572,26 +559,6 @@ export class ProfilesRepository {
   getLockState(): 'locked' | 'unlocked' {
     return this.lockState as 'locked' | 'unlocked';
   }
-  private _resetSession(): void {
-    // Mark the last accessed time - in a full implementation this
-    // would be stored in vault metadata. For now, we just note
-    // that the session was recently active.
-  }
-
-  /** Private: Get the last accessed timestamp for session tracking. */
-  private _getLastAccessedTimestamp(): number | null {
-    // In a full implementation, this would read from vault metadata.
-    // For now, return null to disable automatic expiration checks
-    // during active sessions, since the lock/unlock cycle handles it.
-    return Date.now();
-  }
-
-  /** Private: Increment the session version on lock/unlock cycle. */
-  private _incrementSessionVersion(): void {
-    // The session version increment is handled by the read() method
-    // which is called after lock/unlock operations.
-  }
-
   /** Get the current (most recently used) profile. */
   async getCurrent(): Promise<ProfileRecord | null> {
     const records = await this.list();
@@ -779,16 +746,6 @@ export class ProfilesRepository {
     return Promise.all(
       records.map((record) => this.read(record.id))
     );
-  }
-
-  /** Lock the vault session. */
-  async lockSession(): Promise<void> {
-    this.lock();
-  }
-
-  /** Unlock the vault session with a master passphrase. */
-  async unlockSession(masterPassword: string): Promise<void> {
-    await this.unlock(masterPassword);
   }
 
   /* ========================================================================
@@ -1486,6 +1443,5 @@ export class ProfilesRepository {
     } else {
       throw new Error('Vault salt format unavailable for key recovery');
     }
-    this._resetSession();
   }
 }

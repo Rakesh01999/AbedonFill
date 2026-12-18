@@ -203,15 +203,15 @@ describe('AFE-08: Secure Field Injection', () => {
       },
     ];
 
-    it('only fills Confirmed entries, skips Needs review', () => {
-      const { filled, needsReview, skipped } = writeFillPlan(confirmedPlan);
+    it('only fills Confirmed entries, skips Needs review', async () => {
+      const { filled, needsReview, skipped } = await writeFillPlan(confirmedPlan);
 
       expect(filled).toBe(1);
       expect(needsReview).toBe(1);
       expect(skipped).toBe(1);
     });
 
-    it('does not overwrite existing user-entered values', () => {
+    it('does not overwrite existing user-entered values', async () => {
       const planWithExistingValue = [
         {
           status: 'Confirmed' as const,
@@ -231,12 +231,12 @@ describe('AFE-08: Secure Field Injection', () => {
         },
       ];
 
-      const { filled } = writeFillPlan(planWithExistingValue);
+      const { filled } = await writeFillPlan(planWithExistingValue);
 
       expect(filled).toBeLessThanOrEqual(1);
     });
 
-    it('skips hard-sensitive fields (password, OTP, CAPTCHA)', () => {
+    it('skips hard-sensitive fields (password, OTP, CAPTCHA)', async () => {
       const sensitivePlan = [
         {
           status: 'Skipped' as const,
@@ -272,7 +272,7 @@ describe('AFE-08: Secure Field Injection', () => {
         },
       ];
 
-      const { filled, skipped } = writeFillPlan(sensitivePlan);
+      const { filled, skipped } = await writeFillPlan(sensitivePlan);
 
       expect(filled).toBe(0);
       expect(skipped).toBe(2);
